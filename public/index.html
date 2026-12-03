@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tag Game</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+      #game { width: 100vw; height: 100vh; }
+      #game canvas { display: block; }
+      #sceneBox {
+        position: fixed; left: 10px; bottom: 10px; z-index: 10;
+        background: rgba(0, 0, 0, 0.55); color: #fff;
+        font: 14px sans-serif; padding: 6px 10px; border-radius: 8px;
+      }
+      #sceneBox select {
+        margin-left: 6px; font: 14px sans-serif; border-radius: 4px; padding: 2px 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="game"></div>
+
+    <div id="sceneBox">
+      Scene:
+      <select id="sceneSelect">
+        <option value="afternoon">Afternoon</option>
+        <option value="sunset">Sunset</option>
+        <option value="night">Night</option>
+      </select>
+    </div>
+
+    <script>
+      // Remember the chosen scene between visits
+      (function () {
+        const sel = document.getElementById('sceneSelect');
+        try {
+          const saved = localStorage.getItem('tagScene2');
+          if (saved === 'afternoon' || saved === 'sunset' || saved === 'night') sel.value = saved;
+        } catch (e) {}
+        sel.addEventListener('change', function () {
+          try { localStorage.setItem('tagScene2', sel.value); } catch (e) {}
+          sel.blur(); // so the arrow keys go back to the game
+        });
+      })();
+    </script>
+
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="sound.js"></script>
+    <script src="game.js"></script>
+  </body>
+</html>
