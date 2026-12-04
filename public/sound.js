@@ -5,6 +5,9 @@ const Sfx = (() => {
   let muted = false;
   let musicTimer = null;
   let step = 0;
+  let musicOn = true;
+  let sfxOn = true;
+  let inMusic = false;
 
   function init() {
     if (!ctx) {
@@ -23,6 +26,7 @@ const Sfx = (() => {
 
   function tone(freq, dur, type = 'square', vol = 0.2, slideTo = null, delay = 0) {
     if (!ctx) return;
+    if (inMusic ? !musicOn : !sfxOn) return;
     const t = ctx.currentTime + delay;
     const o = ctx.createOscillator();
     const g = ctx.createGain();
@@ -38,7 +42,7 @@ const Sfx = (() => {
   }
 
   function noise(dur, vol = 0.2, delay = 0) {
-    if (!ctx) return;
+    if (!ctx || !sfxOn) return;
     const t = ctx.currentTime + delay;
     const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -58,10 +62,12 @@ const Sfx = (() => {
   const melody = [440, 0, 523, 0, 659, 0, 523, 0, 587, 0, 523, 0, 440, 0, 392, 0];
 
   function musicStep() {
+    inMusic = true;
     const bass = bassNotes[Math.floor(step / 4) % 4];
     if (step % 2 === 0) tone(bass, 0.25, 'triangle', 0.09);
     const m = melody[step % melody.length];
     if (m) tone(m, 0.2, 'square', 0.035);
+    inMusic = false;
     step++;
   }
 
@@ -90,6 +96,8 @@ const Sfx = (() => {
       clearInterval(musicTimer);
       musicTimer = null;
     },
+    setMusic(on) { musicOn = on; },
+    setSfx(on) { sfxOn = on; },
     toggleMute() {
       muted = !muted;
       if (master) master.gain.value = muted ? 0 : 0.5;

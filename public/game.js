@@ -1,12 +1,17 @@
 const socket = io();
 const others = {};
-let me;
+let me = null;
 let cursors;
 let jumpKey;
 let itId = null;
 let immuneEnd = 0;
-let gameState = { phase: 'waiting', timeLeft: 0 };
+let gameState = { phase: 'lobby', timeLeft: 0 };
 let results = null;
+let gameScene = null;       // the Phaser scene (exists after the first round starts)
+let phaserGame = null;
+let pendingRound = null;    // round data waiting for the scene to finish loading
+let lobby = null;           // latest lobby info from the server
+let currentScreen = 'title';
 
 const FRAMES_PER_SKIN = 6;   // idle, run x4, jump
 const CHAR_SCALE = 0.45;     // size of the character on screen
@@ -35,6 +40,162 @@ const SCENES = {
   },
 };
 
+// =====================================================================
+//  Settings (saved in the browser)
+// =====================================================================
+const $ = (id) => document.getElementById(id);
+function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function load(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } }
+
+const settings = {
+  music: load('tagMusic', 'on'),
+  sfx: load('tagSfx', 'on'),
+  scene: load('tagScene2', 'afternoon'),
+};
+if (!SCENES[settings.scene]) settings.scene = 'afternoon';
+Sfx.setMusic(settings.music === 'on');
+Sfx.setSfx(settings.sfx === 'on');
+
+// Buttons that stay focused would react to the Space bar, so let go of them
+document.addEventListener('click', (e) => { if (e.target && e.target.blur) e.target.blur(); });
+
+function bindSeg(id, current, onPick) {
+  const btns = $(id).querySelectorAll('button');
+  const mark = (v) => btns.forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+  btns.forEach((b) => b.addEventListener('click', () => { mark(b.dataset.v); onPick(b.dataset.v); }));
+  mark(current);
+}
+
+bindSeg('segMusic', settings.music, (v) => {
+  settings.music = v; store('tagMusic', v); Sfx.setMusic(v === 'on');
+});
+bindSeg('segSfx', settings.sfx, (v) => {
+  settings.sfx = v; store('tagSfx', v); Sfx.setSfx(v === 'on');
+});
+bindSeg('segScene', settings.scene, (v) => {
+  settings.scene = v; store('tagScene2', v);
+  if (gameScene) gameScene.applySceneNow(v);
+});
+
+function openSettings() {
+  $('leaveBtn').style.display = lobby ? 'inline-block' : 'none';
+  $('settingsModal').classList.add('show');
+}
+function closeSettings() { $('settingsModal').classList.remove('show'); }
+
+// =====================================================================
+//  Menu screens
+// =====================================================================
+function showScreen(name) {
+  currentScreen = name;
+  $('menu').classList.toggle('hidden', name === 'game');
+  $('gearBtn').style.display = name === 'game' ? 'block' : 'none';
+  ['title', 'join', 'lobby'].forEach((s) => {
+    $('screen-' + s).classList.toggle('show', s === name);
+  });
+  if (gameScene) {
+    gameScene.input.keyboard.enabled = name === 'game';
+    gameScene.cameras.main.setVisible(name === 'game');   // no drawing while a menu is up
+  }
+}
+
+function leaveLobby() {
+  socket.emit('leaveLobby');
+  lobby = null;
+  Sfx.stopMusic();
+  closeSettings();
+  showScreen('title');
+}
+
+// Build the map and time buttons once
+GAME_DATA.maps.forEach((m, i) => {
+  const b = document.createElement('button');
+  b.textContent = m.name;
+  b.dataset.v = String(i);
+  b.addEventListener('click', () => {
+    if (lobby && lobby.hostId === socket.id) socket.emit('setOptions', { map: i, time: lobby.time });
+  });
+  $('mapBtns').appendChild(b);
+});
+GAME_DATA.times.forEach((t) => {
+  const b = document.createElement('button');
+  b.textContent = t + 's';
+  b.dataset.v = String(t);
+  b.addEventListener('click', () => {
+    if (lobby && lobby.hostId === socket.id) socket.emit('setOptions', { map: lobby.map, time: t });
+  });
+  $('timeBtns').appendChild(b);
+});
+
+function renderLobby() {
+  if (!lobby) return;
+  const isHost = lobby.hostId === socket.id;
+  const ids = Object.keys(lobby.players);
+
+  $('lobbyCode').textContent = lobby.code;
+  $('lobbyPlayers').innerHTML = ids.map((id) =>
+    '<div class="pl' + (id === socket.id ? ' me' : '') + '">' +
+    '<div class="cat small" style="background-position: 0 -' + (lobby.players[id].skin * 64) + 'px"></div>' +
+    (id === lobby.hostId ? '<span class="crown">HOST</span>' : '') +
+    '</div>'
+  ).join('');
+
+  $('mapBtns').querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === lobby.map));
+  $('timeBtns').querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === lobby.time));
+  $('mapBtns').classList.toggle('locked', !isHost);
+  $('timeBtns').classList.toggle('locked', !isHost);
+  $('hostHint').textContent = isHost ? '' : 'Only the host can change these.';
+
+  const start = $('startBtn');
+  if (isHost) {
+    start.disabled = ids.length < 2;
+    start.textContent = ids.length < 2 ? 'NEED 2+ PLAYERS' : 'START';
+  } else {
+    start.disabled = true;
+    start.textContent = 'WAITING FOR HOST...';
+  }
+}
+
+$('createBtn').addEventListener('click', () => { $('titleMsg').textContent = ''; socket.emit('createLobby'); });
+$('joinOpenBtn').addEventListener('click', () => {
+  $('joinError').textContent = '';
+  $('codeInput').value = '';
+  showScreen('join');
+  $('codeInput').focus();
+});
+$('joinBackBtn').addEventListener('click', () => showScreen('title'));
+$('settingsBtn1').addEventListener('click', openSettings);
+$('settingsBtn2').addEventListener('click', openSettings);
+$('gearBtn').addEventListener('click', openSettings);
+$('closeSettingsBtn').addEventListener('click', closeSettings);
+$('leaveBtn').addEventListener('click', leaveLobby);
+$('leaveBtn2').addEventListener('click', leaveLobby);
+$('startBtn').addEventListener('click', () => socket.emit('startGame'));
+
+function tryJoin() {
+  const code = $('codeInput').value.trim().toUpperCase();
+  if (code.length !== 4) { $('joinError').textContent = 'Type the 4-letter code.'; return; }
+  $('joinError').textContent = '';
+  socket.emit('joinLobby', code);
+}
+$('joinBtn').addEventListener('click', tryJoin);
+$('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') tryJoin(); });
+$('codeInput').addEventListener('input', () => {
+  $('codeInput').value = $('codeInput').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+});
+
+$('lobbyCode').addEventListener('click', () => {
+  if (!lobby) return;
+  try {
+    navigator.clipboard.writeText(lobby.code);
+    $('copyMsg').textContent = 'Copied!';
+    setTimeout(() => { $('copyMsg').textContent = ''; }, 1500);
+  } catch (e) {}
+});
+
+// =====================================================================
+//  The game scene
+// =====================================================================
 function makeSceneryTextures(scene) {
   // Stars (shown only at night)
   let g = scene.make.graphics({ x: 0, y: 0, add: false });
@@ -132,12 +293,14 @@ class MainScene extends Phaser.Scene {
   }
 
   create() {
+    gameScene = this;
     cursors = this.input.keyboard.createCursorKeys();
     jumpKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
-    this.nameTags = {};
     this.prevVy = 0;
     this.wasOnGround = false;
     this.lastSecs = null;
+    this.last = null;
+    this.meCollider = null;
 
     makeSceneryTextures(this);
 
@@ -166,58 +329,7 @@ class MainScene extends Phaser.Scene {
     this.add.rectangle(400, 1000, 3000, 800, 0x553a28).setDepth(-1);
     this.add.tileSprite(400, 590, 3000, 20, 'tile').setDepth(-1);
 
-    this.platforms = this.add.group();
-    const addPlatform = (x, y, w, h) => {
-      const p = this.add.tileSprite(x, y, w, h, 'tile').setDepth(0);
-      this.physics.add.existing(p, true);
-      this.platforms.add(p);
-    };
-
-    addPlatform(400, 590, 800, 20);  // ground
-    addPlatform(150, 490, 200, 16);
-    addPlatform(650, 490, 200, 16);
-    addPlatform(400, 390, 220, 16);
-    addPlatform(120, 290, 180, 16);
-    addPlatform(680, 290, 180, 16);
-    addPlatform(400, 190, 200, 16);
-
-    // ----- Apply the chosen scene (now, and whenever the dropdown changes) -----
-    const select = document.getElementById('sceneSelect');
-    const applyScene = () => {
-      const sc = SCENES[select ? select.value : 'afternoon'] || SCENES.afternoon;
-
-      const ctx = this.skyTex.getContext();
-      const grad = ctx.createLinearGradient(0, 0, 0, 2000);
-      grad.addColorStop(0, sc.top);
-      grad.addColorStop(700 / 2000, sc.top);
-      grad.addColorStop(1300 / 2000, sc.bot);
-      grad.addColorStop(1, sc.bot);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 4, 2000);
-      this.skyTex.refresh();
-
-      if (sc.overlayAlpha > 0) {
-        this.overlay.setFillStyle(sc.overlay, sc.overlayAlpha).setVisible(true);
-      } else {
-        this.overlay.setVisible(false);
-      }
-
-      this.stars.setAlpha(sc.stars);
-      for (const c of this.clouds) c.setAlpha(sc.cloud);
-
-      if (sc.sun) {
-        this.sun.setVisible(true).setPosition(sc.sun.x, sc.sun.y).setTint(sc.sun.tint);
-      } else {
-        this.sun.setVisible(false);
-      }
-      if (sc.moon) {
-        this.moon.setVisible(true).setPosition(sc.moon.x, sc.moon.y);
-      } else {
-        this.moon.setVisible(false);
-      }
-    };
-    applyScene();
-    if (select) select.addEventListener('change', applyScene);
+    this.platforms = this.add.group();   // filled by buildMap() at the start of each round
 
     // ----- HUD -----
     this.status = this.add.text(10, 10, '', { fontSize: '20px', color: '#ffffff' }).setDepth(30);
@@ -231,17 +343,9 @@ class MainScene extends Phaser.Scene {
     // The sword on the back of whoever is IT (drawn behind the character)
     this.sword = this.add.image(0, 0, 'sword')
       .setOrigin(0.5, 0.5).setDepth(4).setVisible(false);
-    this.muteText = this.add.text(790, 585, 'M = mute   F = fullscreen', {
-      fontSize: '13px', color: '#ffffff',
-    }).setOrigin(1, 1).setDepth(30).setAlpha(0.8);
 
-    this.input.keyboard.on('keydown-M', () => {
-      const m = Sfx.toggleMute();
-      this.muteText.setText(m ? 'M = unmute (muted)   F = fullscreen' : 'M = mute   F = fullscreen');
-    });
-    this.input.keyboard.on('keydown-F', () => {
-      this.scale.toggleFullscreen();
-    });
+    this.input.keyboard.on('keydown-M', () => { Sfx.toggleMute(); });
+    this.input.keyboard.on('keydown-F', () => { this.scale.toggleFullscreen(); });
 
     // ----- Fit the 800x600 play area into whatever size the window is -----
     const fit = () => {
@@ -254,101 +358,115 @@ class MainScene extends Phaser.Scene {
     fit();
     this.scale.on('resize', fit);
 
-    const addNameTag = (id, name) => {
-      this.nameTags[id] = this.add.text(0, 0, name, {
-        fontSize: '13px', color: '#ffffff',
-      }).setOrigin(0.5).setDepth(20);
-    };
+    this.applySceneNow(settings.scene);
 
-    const makeOther = (p) => {
-      const s = this.add.image(p.x, p.y, 'ninja', p.skin * FRAMES_PER_SKIN)
-        .setScale(CHAR_SCALE).setDepth(5);
-      s.skin = p.skin;
-      s.movedAt = 0;
-      s.air = false;
-      return s;
-    };
+    // The first round may have started while this scene was still loading
+    if (pendingRound) {
+      this.beginRound(pendingRound);
+      pendingRound = null;
+    }
+  }
 
-    // ----- Networking -----
-    socket.on('currentPlayers', (players) => {
-      for (const id in players) {
-        const p = players[id];
-        addNameTag(id, p.name);
-        if (id === socket.id) {
-          me = this.physics.add.sprite(p.x, p.y, 'ninja', p.skin * FRAMES_PER_SKIN)
-            .setScale(CHAR_SCALE).setDepth(5);
-          me.skin = p.skin;
-          me.body.setSize(70, 76);
-          me.body.setOffset(29, 40);
-          me.body.setCollideWorldBounds(true);
-          this.physics.add.collider(me, this.platforms);
-        } else {
-          others[id] = makeOther(p);
-        }
+  applySceneNow(name) {
+    const sc = SCENES[name] || SCENES.afternoon;
+
+    const ctx = this.skyTex.getContext();
+    const grad = ctx.createLinearGradient(0, 0, 0, 2000);
+    grad.addColorStop(0, sc.top);
+    grad.addColorStop(700 / 2000, sc.top);
+    grad.addColorStop(1300 / 2000, sc.bot);
+    grad.addColorStop(1, sc.bot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 4, 2000);
+    this.skyTex.refresh();
+
+    if (sc.overlayAlpha > 0) {
+      this.overlay.setFillStyle(sc.overlay, sc.overlayAlpha).setVisible(true);
+    } else {
+      this.overlay.setVisible(false);
+    }
+
+    this.stars.setAlpha(sc.stars);
+    for (const c of this.clouds) c.setAlpha(sc.cloud);
+
+    if (sc.sun) {
+      this.sun.setVisible(true).setPosition(sc.sun.x, sc.sun.y).setTint(sc.sun.tint);
+    } else {
+      this.sun.setVisible(false);
+    }
+    if (sc.moon) {
+      this.moon.setVisible(true).setPosition(sc.moon.x, sc.moon.y);
+    } else {
+      this.moon.setVisible(false);
+    }
+  }
+
+  buildMap(index) {
+    this.platforms.clear(true, true);
+    const map = GAME_DATA.maps[index] || GAME_DATA.maps[0];
+    for (const [x, y, w, h] of map.platforms) {
+      const p = this.add.tileSprite(x, y, w, h, 'tile').setDepth(0);
+      this.physics.add.existing(p, true);
+      this.platforms.add(p);
+    }
+  }
+
+  makeOther(p) {
+    const s = this.add.image(p.x, p.y, 'ninja', p.skin * FRAMES_PER_SKIN)
+      .setScale(CHAR_SCALE).setDepth(5);
+    s.skin = p.skin;
+    s.movedAt = 0;
+    s.air = false;
+    return s;
+  }
+
+  // Called when the server starts a round: build the map and all the players
+  beginRound(data) {
+    this.buildMap(data.map);
+
+    if (this.meCollider) { this.meCollider.destroy(); this.meCollider = null; }
+    if (me) { me.destroy(); me = null; }
+    for (const id in others) { others[id].destroy(); delete others[id]; }
+
+    for (const id in data.players) {
+      const p = data.players[id];
+      if (id === socket.id) {
+        me = this.physics.add.sprite(p.x, p.y, 'ninja', p.skin * FRAMES_PER_SKIN)
+          .setScale(CHAR_SCALE).setDepth(5);
+        me.skin = p.skin;
+        me.body.setSize(70, 76);
+        me.body.setOffset(29, 40);
+        me.body.setCollideWorldBounds(true);
+        this.meCollider = this.physics.add.collider(me, this.platforms);
+      } else {
+        others[id] = this.makeOther(p);
       }
-    });
+    }
 
-    socket.on('playerJoined', (p) => {
-      others[p.id] = makeOther(p);
-      addNameTag(p.id, p.name);
-    });
+    itId = data.itId;
+    immuneEnd = this.time.now + data.immune;
+    results = null;
+    this.last = null;
+    this.lastSecs = null;
+    Sfx.roundStart();
+  }
 
-    socket.on('playerMoved', (p) => {
-      const s = others[p.id];
-      if (!s) return;
-      if (p.x < s.x - 0.5) s.setFlipX(true);
-      else if (p.x > s.x + 0.5) s.setFlipX(false);
-      s.air = Math.abs(p.y - s.y) > 0.5;
-      s.movedAt = this.time.now;
-      s.runningX = Math.abs(p.x - s.x) > 0.5;
-      s.setPosition(p.x, p.y);
-    });
+  onPlayerMoved(p) {
+    const s = others[p.id];
+    if (!s) return;
+    if (p.x < s.x - 0.5) s.setFlipX(true);
+    else if (p.x > s.x + 0.5) s.setFlipX(false);
+    s.air = Math.abs(p.y - s.y) > 0.5;
+    s.movedAt = this.time.now;
+    s.runningX = Math.abs(p.x - s.x) > 0.5;
+    s.setPosition(p.x, p.y);
+  }
 
-    socket.on('playerLeft', (id) => {
-      if (others[id]) {
-        others[id].destroy();
-        delete others[id];
-      }
-      if (this.nameTags[id]) {
-        this.nameTags[id].destroy();
-        delete this.nameTags[id];
-      }
-    });
-
-    socket.on('itChanged', (data) => {
-      const prev = itId;
-      itId = data.itId;
-      immuneEnd = this.time.now + data.immune;
-      if (prev && itId) {
-        if (itId === socket.id) Sfx.gotTagged();      // you just got tagged
-        else if (prev === socket.id) Sfx.tag();       // you tagged someone
-        else Sfx.blip();                              // other players
-      }
-    });
-
-    socket.on('state', (s) => {
-      gameState = s;
-      if (s.phase === 'playing') Sfx.startMusic();
-      else Sfx.stopMusic();
-    });
-
-    socket.on('roundOver', (r) => {
-      results = r;
-      if (r.loser && r.loser.id === socket.id) Sfx.lose();
-      else Sfx.win();
-    });
-
-    socket.on('respawn', (spawns) => {
-      results = null;
-      Sfx.roundStart();
-      for (const id in spawns) {
-        const s = spawns[id];
-        if (id === socket.id && me) me.body.reset(s.x, s.y);
-        else if (others[id]) others[id].setPosition(s.x, s.y);
-      }
-    });
-
-    socket.emit('ready');
+  onPlayerLeft(id) {
+    if (others[id]) {
+      others[id].destroy();
+      delete others[id];
+    }
   }
 
   spriteFor(id) {
@@ -356,6 +474,8 @@ class MainScene extends Phaser.Scene {
   }
 
   update(time, delta) {
+    if (currentScreen !== 'game') return;
+
     // Drifting clouds
     for (const c of this.clouds) {
       c.x += (c.speed * delta) / 1000;
@@ -403,11 +523,6 @@ class MainScene extends Phaser.Scene {
     // ----- Who is "it" -----
     for (const s of [me, ...Object.values(others)]) s.setAlpha(1);
 
-    for (const id in this.nameTags) {
-      const s = this.spriteFor(id);
-      if (s) this.nameTags[id].setPosition(s.x, s.y - 38);
-    }
-
     const itSprite = itId ? this.spriteFor(itId) : null;
     if (itSprite) {
       const flickering = time < immuneEnd && Math.floor(time / 100) % 2 === 0;
@@ -446,22 +561,17 @@ class MainScene extends Phaser.Scene {
       this.lastSecs = null;
     }
 
-    if (phase === 'waiting') {
-      this.center.setText('Waiting for another player...\nOpen the game in a second tab!');
-      this.center.setVisible(true);
-    } else if (phase === 'results' && results) {
+    if (phase === 'results' && results) {
       const text = ['ROUND OVER', ''];
-      if (results.loser) {
-        if (results.loser.id === socket.id) {
-          text.push('You were IT. You lose!');
-        } else {
-          text.push('You win!');
-          text.push(results.loser.name + ' was IT and loses.');
-        }
-      } else {
+      if (!results.loserId) {
         text.push('No loser this round.');
+      } else if (results.loserId === socket.id) {
+        text.push('You were IT. You lose!');
+      } else {
+        text.push('You win!');
+        text.push('Someone else was IT and loses.');
       }
-      text.push('', 'Next round starting soon...');
+      text.push('', 'Back to the lobby soon...');
       this.center.setText(text.join('\n'));
       this.center.setVisible(true);
     } else {
@@ -470,18 +580,84 @@ class MainScene extends Phaser.Scene {
   }
 }
 
-new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: 'game',
-  backgroundColor: '#0b1030',
-  scale: {
-    mode: Phaser.Scale.RESIZE,
-    width: window.innerWidth,
-    height: window.innerHeight,
-  },
-  physics: {
-    default: 'arcade',
-    arcade: { gravity: { y: 1200 }, debug: false },
-  },
-  scene: MainScene,
+// =====================================================================
+//  Messages from the server
+// =====================================================================
+socket.on('lobbyUpdate', (info) => {
+  lobby = info;
+  if (currentScreen === 'title' || currentScreen === 'join') showScreen('lobby');
+  if (currentScreen === 'lobby') renderLobby();
+});
+
+socket.on('lobbyError', (msg) => {
+  $('joinError').textContent = msg;
+});
+
+socket.on('roundStart', (data) => {
+  results = null;
+  gameState = { phase: 'playing', timeLeft: 0 };
+  closeSettings();
+  showScreen('game');
+  if (!phaserGame) {
+    pendingRound = data;
+    phaserGame = new Phaser.Game({
+      type: Phaser.AUTO,
+      parent: 'game',
+      backgroundColor: '#0b1030',
+      scale: {
+        mode: Phaser.Scale.RESIZE,
+        width: window.innerWidth,
+        height: window.innerHeight,
+      },
+      physics: {
+        default: 'arcade',
+        arcade: { gravity: { y: 1200 }, debug: false },
+      },
+      scene: MainScene,
+    });
+  } else if (gameScene) {
+    gameScene.beginRound(data);
+  }
+});
+
+socket.on('backToLobby', (info) => {
+  lobby = info;
+  Sfx.stopMusic();
+  showScreen('lobby');
+  renderLobby();
+});
+
+socket.on('playerMoved', (p) => { if (gameScene) gameScene.onPlayerMoved(p); });
+socket.on('playerLeft', (id) => { if (gameScene) gameScene.onPlayerLeft(id); });
+
+socket.on('itChanged', (data) => {
+  if (!gameScene) return;
+  const prev = itId;
+  itId = data.itId;
+  immuneEnd = gameScene.time.now + data.immune;
+  if (prev && itId) {
+    if (itId === socket.id) Sfx.gotTagged();      // you just got tagged
+    else if (prev === socket.id) Sfx.tag();       // you tagged someone
+    else Sfx.blip();                              // other players
+  }
+});
+
+socket.on('state', (s) => {
+  gameState = s;
+  if (s.phase === 'playing') Sfx.startMusic();
+  else Sfx.stopMusic();
+});
+
+socket.on('roundOver', (r) => {
+  results = r;
+  if (r.loserId && r.loserId === socket.id) Sfx.lose();
+  else Sfx.win();
+});
+
+socket.on('disconnect', () => {
+  lobby = null;
+  Sfx.stopMusic();
+  closeSettings();
+  showScreen('title');
+  $('titleMsg').textContent = 'Lost connection to the server. Please try again.';
 });

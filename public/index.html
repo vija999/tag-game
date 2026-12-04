@@ -3,50 +3,181 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Tag Game</title>
+    <title>Ninja Tag</title>
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+      html, body {
+        margin: 0; height: 100%; overflow: hidden; background: #0b1030;
+        font-family: "Trebuchet MS", "Segoe UI", Arial, sans-serif;
+      }
       #game { width: 100vw; height: 100vh; }
       #game canvas { display: block; }
-      #sceneBox {
-        position: fixed; left: 10px; bottom: 10px; z-index: 10;
-        background: rgba(0, 0, 0, 0.55); color: #fff;
-        font: 14px sans-serif; padding: 6px 10px; border-radius: 8px;
+
+      /* ----- Menu ----- */
+      #menu {
+        position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 30;
+        display: flex; align-items: center; justify-content: center;
+        background: linear-gradient(#1d3a8a, #0b1030 75%); color: #fff;
+        overflow-y: auto;
       }
-      #sceneBox select {
-        margin-left: 6px; font: 14px sans-serif; border-radius: 4px; padding: 2px 4px;
+      #menu.hidden { display: none; }
+      .screen { display: none; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 16px; }
+      .screen.show { display: flex; }
+      h1.title {
+        margin: 0; font-size: clamp(44px, 11vw, 110px); letter-spacing: 4px;
+        transform: rotate(-3deg);
+        text-shadow: 0 5px 0 #ff7a3c, 0 10px 0 rgba(0, 0, 0, 0.4);
       }
+      h2 { margin: 0; font-size: 30px; letter-spacing: 2px; }
+      .cats { display: flex; gap: 10px; margin-bottom: 10px; }
+      .cat {
+        width: 96px; height: 96px; background: url(ninja.png) no-repeat;
+        background-size: 576px 768px; animation: bob 1.6s ease-in-out infinite;
+      }
+      .cat.small { width: 64px; height: 64px; background-size: 384px 512px; }
+      @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+
+      .btn {
+        font: bold 26px "Trebuchet MS", "Segoe UI", Arial, sans-serif; color: #fff;
+        padding: 12px 44px; border: none; border-radius: 40px; cursor: pointer;
+        box-shadow: 0 6px 0 rgba(0, 0, 0, 0.4); min-width: 280px;
+      }
+      .btn:active { transform: translateY(4px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.4); }
+      .btn:disabled { opacity: 0.5; cursor: default; }
+      .btn.small { font-size: 18px; padding: 8px 24px; min-width: 0; }
+      .orange { background: #ff7a3c; }
+      .teal { background: #19b3a6; }
+      .violet { background: #7b5cff; }
+      .gray { background: #5d6a8f; }
+
+      input#codeInput {
+        font: bold 56px "Trebuchet MS", Arial, sans-serif; text-align: center; width: 4.2em;
+        letter-spacing: 8px; text-transform: uppercase; padding: 8px; border-radius: 16px;
+        border: 4px solid #fff; background: #0b1030; color: #ffd23f; outline: none;
+      }
+      .msg { min-height: 20px; font-size: 16px; color: #ffd23f; }
+      .small-label { font-size: 14px; opacity: 0.8; }
+      .code {
+        font-size: 64px; font-weight: bold; letter-spacing: 10px; cursor: pointer;
+        background: rgba(255, 255, 255, 0.12); padding: 4px 28px; border-radius: 18px; color: #ffd23f;
+      }
+      .players { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 560px; min-height: 84px; }
+      .pl { position: relative; padding: 4px; border-radius: 14px; }
+      .pl.me { background: rgba(255, 210, 63, 0.28); outline: 3px solid #ffd23f; }
+      .crown {
+        position: absolute; left: 50%; top: -6px; transform: translateX(-50%);
+        font-size: 11px; background: #ffd23f; color: #222; padding: 1px 6px; border-radius: 8px; font-weight: bold;
+      }
+      .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center; }
+      .lbl { font-size: 20px; font-weight: bold; min-width: 70px; text-align: right; }
+      .seg { display: flex; gap: 6px; }
+      .seg button {
+        font: bold 18px "Trebuchet MS", Arial, sans-serif; padding: 8px 16px; border-radius: 14px;
+        border: 3px solid #fff; background: rgba(0, 0, 0, 0.3); color: #fff; cursor: pointer;
+      }
+      .seg button.on { background: #ffd23f; color: #222; border-color: #ffd23f; }
+      .seg.locked button { opacity: 0.6; cursor: default; }
+
+      /* ----- In-game settings button ----- */
+      #gearBtn {
+        display: none; position: fixed; top: 10px; right: 10px; z-index: 20;
+        width: 42px; height: 42px; font-size: 24px; line-height: 1; cursor: pointer;
+        border-radius: 12px; border: 2px solid #fff; background: rgba(0, 0, 0, 0.5); color: #fff;
+      }
+
+      /* ----- Settings window ----- */
+      #settingsModal {
+        display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 40;
+        background: rgba(0, 0, 0, 0.65); align-items: center; justify-content: center;
+      }
+      #settingsModal.show { display: flex; }
+      #settingsModal .card {
+        background: #1c2a66; color: #fff; border-radius: 22px; padding: 22px 28px;
+        display: flex; flex-direction: column; gap: 14px; align-items: center;
+        max-width: 92vw; max-height: 92vh; overflow-y: auto; border: 4px solid #fff;
+      }
+      .controls { text-align: left; font-size: 16px; line-height: 1.6; background: rgba(0, 0, 0, 0.25); padding: 10px 16px; border-radius: 12px; }
+      .controls b { color: #ffd23f; }
     </style>
   </head>
   <body>
     <div id="game"></div>
+    <button id="gearBtn" title="Settings">&#9881;</button>
 
-    <div id="sceneBox">
-      Scene:
-      <select id="sceneSelect">
-        <option value="afternoon">Afternoon</option>
-        <option value="sunset">Sunset</option>
-        <option value="night">Night</option>
-      </select>
+    <div id="menu">
+      <!-- Title -->
+      <div id="screen-title" class="screen show">
+        <h1 class="title">NINJA TAG</h1>
+        <div class="cats">
+          <div class="cat" style="background-position: 0 0"></div>
+          <div class="cat" style="background-position: 0 -96px; animation-delay: 0.3s"></div>
+          <div class="cat" style="background-position: 0 -192px; animation-delay: 0.6s"></div>
+          <div class="cat" style="background-position: 0 -288px; animation-delay: 0.9s"></div>
+        </div>
+        <button class="btn orange" id="createBtn">CREATE LOBBY</button>
+        <button class="btn teal" id="joinOpenBtn">JOIN LOBBY</button>
+        <button class="btn violet" id="settingsBtn1">SETTINGS</button>
+        <div id="titleMsg" class="msg"></div>
+      </div>
+
+      <!-- Join -->
+      <div id="screen-join" class="screen">
+        <h2>ENTER LOBBY CODE</h2>
+        <input id="codeInput" maxlength="4" autocomplete="off" spellcheck="false" />
+        <div id="joinError" class="msg"></div>
+        <button class="btn teal" id="joinBtn">JOIN</button>
+        <button class="btn gray" id="joinBackBtn">BACK</button>
+      </div>
+
+      <!-- Lobby -->
+      <div id="screen-lobby" class="screen">
+        <div class="small-label">LOBBY CODE (click it to copy)</div>
+        <div id="lobbyCode" class="code"></div>
+        <div id="copyMsg" class="msg"></div>
+        <div id="lobbyPlayers" class="players"></div>
+        <div class="row"><span class="lbl">MAP</span><div class="seg" id="mapBtns"></div></div>
+        <div class="row"><span class="lbl">TIME</span><div class="seg" id="timeBtns"></div></div>
+        <div id="hostHint" class="msg"></div>
+        <button class="btn orange" id="startBtn">START</button>
+        <div class="row">
+          <button class="btn violet small" id="settingsBtn2">SETTINGS</button>
+          <button class="btn gray small" id="leaveBtn2">LEAVE</button>
+        </div>
+      </div>
     </div>
 
-    <script>
-      // Remember the chosen scene between visits
-      (function () {
-        const sel = document.getElementById('sceneSelect');
-        try {
-          const saved = localStorage.getItem('tagScene2');
-          if (saved === 'afternoon' || saved === 'sunset' || saved === 'night') sel.value = saved;
-        } catch (e) {}
-        sel.addEventListener('change', function () {
-          try { localStorage.setItem('tagScene2', sel.value); } catch (e) {}
-          sel.blur(); // so the arrow keys go back to the game
-        });
-      })();
-    </script>
+    <!-- Settings window (used from the title, the lobby and during a game) -->
+    <div id="settingsModal">
+      <div class="card">
+        <h2>SETTINGS</h2>
+        <div class="row"><span class="lbl">MUSIC</span>
+          <div class="seg" id="segMusic"><button data-v="on">ON</button><button data-v="off">OFF</button></div>
+        </div>
+        <div class="row"><span class="lbl">SOUNDS</span>
+          <div class="seg" id="segSfx"><button data-v="on">ON</button><button data-v="off">OFF</button></div>
+        </div>
+        <div class="row"><span class="lbl">SCENE</span>
+          <div class="seg" id="segScene">
+            <button data-v="afternoon">Afternoon</button>
+            <button data-v="sunset">Sunset</button>
+            <button data-v="night">Night</button>
+          </div>
+        </div>
+        <div class="controls">
+          <b>Left / Right arrows</b> &nbsp;run<br />
+          <b>Up arrow or Space</b> &nbsp;jump<br />
+          <b>M</b> &nbsp;mute everything<br />
+          <b>F</b> &nbsp;fullscreen
+        </div>
+        <div class="row">
+          <button class="btn gray small" id="leaveBtn" style="display: none">LEAVE LOBBY</button>
+          <button class="btn orange small" id="closeSettingsBtn">CLOSE</button>
+        </div>
+      </div>
+    </div>
 
     <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
     <script src="/socket.io/socket.io.js"></script>
+    <script src="maps.js"></script>
     <script src="sound.js"></script>
     <script src="game.js"></script>
   </body>
