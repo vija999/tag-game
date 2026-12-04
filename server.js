@@ -1,12 +1,13 @@
 const express = require('express');
 const http = require('http');
+const path = require('path');
 const { Server } = require('socket.io');
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-app.use(express.static('public'));
+app.use(express.static(path.join(__dirname, 'public')));
 
 const PLAYER_SIZE = 34;
 const TAG_COOLDOWN = 500;    // ms of immunity after a tag
@@ -154,5 +155,13 @@ io.on('connection', (socket) => {
   });
 });
 
-const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log('Server running on port ' + PORT));
+// On your laptop this is port 3000. On alwaysdata, the host tells us the
+// port (and sometimes the address) to use through environment variables.
+const PORT = process.env.ALWAYSDATA_HTTPD_PORT || process.env.PORT || 3000;
+const HOST = process.env.ALWAYSDATA_HTTPD_IP || process.env.IP;
+
+if (HOST) {
+  server.listen(PORT, HOST, () => console.log('Server running on ' + HOST + ':' + PORT));
+} else {
+  server.listen(PORT, () => console.log('Server running on port ' + PORT));
+}
