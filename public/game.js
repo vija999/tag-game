@@ -15,28 +15,95 @@ let currentScreen = 'title';
 
 const FRAMES_PER_SKIN = 6;   // idle, run x4, jump
 const CHAR_SCALE = 0.45;     // size of the character on screen
-const GAME_W = 800;          // the play area is always 800 x 600
-const GAME_H = 600;
+const SLOPE_TILT = 0.85;     // how much the character leans to match a slope (1 = fully)
+const GAME_W = GAME_DATA.width;     // 1600
+const GAME_H = GAME_DATA.height;    // 900
+const SKY_H = GAME_DATA.skyHeight;  // how far the invisible top limit is above the level
+const SKY_TOTAL = SKY_H + 1200;     // height of the sky picture (keep under 4096)
+const VIEW_TOP = -240;              // when fully zoomed out, we see this much sky above the level
+const VIEW_BOTTOM = GAME_H + 20;
+const VIEW_H = VIEW_BOTTOM - VIEW_TOP;
+const RUN_SPEED = 250;
 
-// ----- Scenes (set once when chosen, no per-frame work) -----
-const SCENES = {
+// Camera: zooms in when players are close, zooms out when they are far apart
+const CAM_PAD_X = 300;       // extra space shown around the players (sideways)
+const CAM_PAD_Y = 220;       // extra space shown around the players (up/down)
+const CAM_MAX_ZOOM = 1.6;    // how far it may zoom in (1 = whole level)
+const FEET_OFFSET = 23;      // distance from the sprite centre down to the feet
+const PUFF_POOL = 30;        // max dust puffs on screen at once
+const BODY_H = 34;           // height of the player's body
+const PAD_VY = -860;         // how hard a jump pad throws you up
+const PORTAL_COLORS = [0xff8a3c, 0x3fd8f0, 0xff5ac8, 0x7dff7a];   // one color per portal pair
+
+// ----- Decoration lists. k = picture, wt = how common, min = smallest platform width -----
+const MEADOW_DECO = [
+  { k: 'flower0', wt: 11, min: 0 }, { k: 'flower1', wt: 11, min: 0 }, { k: 'flower2', wt: 11, min: 0 },
+  { k: 'bush', wt: 20, min: 0 }, { k: 'tuft', wt: 12, min: 0 }, { k: 'rock', wt: 8, min: 0 },
+  { k: 'mushroom', wt: 7, min: 0 }, { k: 'tree', wt: 12, min: 220 }, { k: 'pine', wt: 8, min: 220 },
+];
+const SNOW_DECO = [
+  { k: 'sPile', wt: 30, min: 0 }, { k: 'sman', wt: 14, min: 0 }, { k: 'cane', wt: 14, min: 0 },
+  { k: 'sTree', wt: 16, min: 220 }, { k: 'sFir', wt: 16, min: 220 },
+];
+const DESERT_DECO = [
+  { k: 'cactus', wt: 28, min: 0 }, { k: 'sandRock', wt: 16, min: 0 }, { k: 'dTuft', wt: 18, min: 0 },
+  { k: 'column', wt: 10, min: 0 }, { k: 'palm', wt: 18, min: 220 }, { k: 'pyramid', wt: 8, min: 300 },
+];
+const SPACE_DECO = [
+  { k: 'crystal', wt: 34, min: 0 }, { k: 'aRock', wt: 24, min: 0 }, { k: 'dish', wt: 14, min: 0 },
+  { k: 'flag', wt: 12, min: 0 }, { k: 'dome', wt: 10, min: 260 },
+];
+
+// ----- Themes: every color of a world lives here -----
+// layers = [picture, tint, see-through, bottom y] for far, middle and near backgrounds
+const THEMES = {
   afternoon: {
-    top: '#2f86e6', bot: '#b4e4ff',
-    overlay: 0xffffff, overlayAlpha: 0,
-    stars: 0, cloud: 0.95,
-    sun: { x: 610, y: 110, tint: 0xffffff }, moon: null,
+    top: '#2e7fe8', bot: '#bde8ff', overlay: 0xffffff, overlayAlpha: 0, stars: 0, cloud: 0.95,
+    sun: { x: 1250, y: 190, tint: 0xffffff }, moon: null,
+    layers: [['hillsFar', 0x86c6f5, 0.9, 860], ['ruins', 0x6aa8ea, 0.75, 860], ['hillsNear', 0x56a0e6, 1, 880]],
+    wall: 0x6a45d0, fg: 0x58e08a,
+    plat: { grass: 0x6be06a, grassDark: 0x3fae4d, body: 0x8662e8, bodyDark: 0x5e3fc0, dot: 0xa688f5 },
+    deco: MEADOW_DECO,
   },
   sunset: {
-    top: '#4b3a8c', bot: '#ff8f55',
-    overlay: 0xff7a3c, overlayAlpha: 0.16,
-    stars: 0.1, cloud: 0.6,
-    sun: { x: 620, y: 400, tint: 0xff8a3c }, moon: null,
+    top: '#40307f', bot: '#ff9560', overlay: 0xff7a3c, overlayAlpha: 0.12, stars: 0.12, cloud: 0.6,
+    sun: { x: 1180, y: 640, tint: 0xff8a3c }, moon: null,
+    layers: [['hillsFar', 0xd0698a, 0.9, 860], ['ruins', 0xa84e80, 0.75, 860], ['hillsNear', 0x853c78, 1, 880]],
+    wall: 0x4d2a6e, fg: 0x58e08a,
+    plat: { grass: 0xd6e24f, grassDark: 0x93ac36, body: 0xc2527a, bodyDark: 0x8c3560, dot: 0xe27a9a },
+    deco: MEADOW_DECO,
   },
   night: {
-    top: '#050a22', bot: '#24357a',
-    overlay: 0x0a1850, overlayAlpha: 0.30,
-    stars: 1, cloud: 0.18,
-    sun: null, moon: { x: 650, y: 100 },
+    top: '#060b24', bot: '#1f2f78', overlay: 0x0a1850, overlayAlpha: 0.28, stars: 1, cloud: 0.15,
+    sun: null, moon: { x: 1250, y: 170 },
+    layers: [['hillsFar', 0x27388a, 0.9, 860], ['ruins', 0x1f2e78, 0.75, 860], ['hillsNear', 0x182663, 1, 880]],
+    wall: 0x121a48, fg: 0x58e08a,
+    plat: { grass: 0x45d9b0, grassDark: 0x249c80, body: 0x3f4fa8, bodyDark: 0x27327a, dot: 0x5f70cc },
+    deco: MEADOW_DECO,
+  },
+  snow: {
+    top: '#b3b8ff', bot: '#8e9cf2', overlay: 0xffffff, overlayAlpha: 0, stars: 0, cloud: 0.9,
+    sun: null, moon: null,
+    layers: [['peaks', 0x9aa3f0, 0.85, 860], ['hillsFar', 0x8e97e6, 0.9, 860], ['hillsNear', 0x7f89dd, 1, 880]],
+    wall: 0x8791ea, fg: 0xffffff,
+    plat: { grass: 0xffffff, grassDark: 0xcfd8ff, body: 0x9aa6f5, bodyDark: 0x7480e0, dot: 0xb9c3fb },
+    deco: SNOW_DECO,
+  },
+  desert: {
+    top: '#2ee6a8', bot: '#ffa88a', overlay: 0xffffff, overlayAlpha: 0, stars: 0, cloud: 0.55,
+    sun: { x: 1200, y: 300, tint: 0xfff2a8 }, moon: null,
+    layers: [['hillsFar', 0x7fd08f, 0.9, 860], ['dunes', 0xf0b36e, 0.85, 880], ['hillsNear', 0xf59a78, 1, 890]],
+    wall: 0xffd36e, fg: 0xffc060,
+    plat: { grass: 0xffe08f, grassDark: 0xf0b560, body: 0xf2a65a, bodyDark: 0xd9803a, dot: 0xf9c27f },
+    deco: DESERT_DECO,
+  },
+  space: {
+    top: '#05061a', bot: '#2b2f78', overlay: 0x000000, overlayAlpha: 0, stars: 1, cloud: 0,
+    sun: null, moon: { x: 1280, y: 140 },
+    layers: [['orbs', 0x5b45c4, 0.6, 700], ['hillsFar', 0x1c2260, 0.8, 860], ['hillsNear', 0x141a4c, 1, 880]],
+    wall: 0x14173f, fg: 0x6df0ff,
+    plat: { grass: 0x6df0ff, grassDark: 0x2fb5d6, body: 0x3b4468, bodyDark: 0x232a4a, dot: 0x5a6591 },
+    deco: SPACE_DECO,
   },
 };
 
@@ -52,9 +119,59 @@ const settings = {
   sfx: load('tagSfx', 'on'),
   scene: load('tagScene2', 'afternoon'),
 };
-if (!SCENES[settings.scene]) settings.scene = 'afternoon';
+// The Scene setting only changes the green (meadow) maps
+if (!['afternoon', 'sunset', 'night'].includes(settings.scene)) settings.scene = 'afternoon';
 Sfx.setMusic(settings.music === 'on');
 Sfx.setSfx(settings.sfx === 'on');
+
+// Which theme a map uses
+function themeKeyFor(index, custom) {
+  if (custom) return settings.scene;
+  const m = GAME_DATA.maps[index] || GAME_DATA.maps[0];
+  return !m.world || m.world === 'meadow' ? settings.scene : m.world;
+}
+
+// =====================================================================
+//  HUD (timer and messages). Plain HTML on top of the game, so it stays
+//  put while the camera zooms and moves.
+// =====================================================================
+const hud = (() => {
+  const css = document.createElement('style');
+  css.textContent = '@keyframes tagPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}';
+  document.head.appendChild(css);
+
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:10;pointer-events:none;display:none;' +
+    'font-family:"Trebuchet MS","Segoe UI",Arial,sans-serif;color:#fff;';
+
+  const status = document.createElement('div');
+  status.style.cssText = 'position:absolute;top:14px;left:14px;display:none;font-size:18px;font-weight:bold;' +
+    'padding:8px 18px;border-radius:999px;box-shadow:0 3px 0 rgba(0,0,0,0.3);';
+
+  const timer = document.createElement('div');
+  timer.style.cssText = 'position:absolute;top:2px;left:0;right:0;text-align:center;line-height:1;' +
+    'font:italic 900 clamp(44px,7vw,80px)/1.1 "Arial Black",Impact,"Trebuchet MS",sans-serif;' +
+    'letter-spacing:2px;text-shadow:4px 5px 0 rgba(15,25,90,0.75);';
+
+  const center = document.createElement('div');
+  center.style.cssText = 'position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:none;' +
+    'font-size:34px;font-weight:bold;text-align:center;white-space:pre-line;background:rgba(10,16,50,0.88);' +
+    'padding:20px 34px;border-radius:22px;border:4px solid #fff;box-shadow:0 8px 0 rgba(0,0,0,0.3);';
+
+  wrap.appendChild(status);
+  wrap.appendChild(timer);
+  wrap.appendChild(center);
+  document.body.appendChild(wrap);
+
+  return { wrap, status, timer, center };
+})();
+
+// Only touch the page when something actually changed
+function setText(el, text) { if (el._t !== text) { el._t = text; el.textContent = text; } }
+function setColor(el, c) { if (el._c !== c) { el._c = c; el.style.color = c; } }
+function setBg(el, c) { if (el._b !== c) { el._b = c; el.style.background = c; } }
+function setAnim(el, a) { if (el._a !== a) { el._a = a; el.style.animation = a; } }
+function setShown(el, shown) { if (el._s !== shown) { el._s = shown; el.style.display = shown ? 'block' : 'none'; } }
 
 // Buttons that stay focused would react to the Space bar, so let go of them
 document.addEventListener('click', (e) => { if (e.target && e.target.blur) e.target.blur(); });
@@ -74,7 +191,7 @@ bindSeg('segSfx', settings.sfx, (v) => {
 });
 bindSeg('segScene', settings.scene, (v) => {
   settings.scene = v; store('tagScene2', v);
-  if (gameScene) gameScene.applySceneNow(v);
+  if (gameScene) gameScene.refreshTheme();
 });
 
 function openSettings() {
@@ -90,6 +207,7 @@ function showScreen(name) {
   currentScreen = name;
   $('menu').classList.toggle('hidden', name === 'game');
   $('gearBtn').style.display = name === 'game' ? 'block' : 'none';
+  hud.wrap.style.display = name === 'game' ? 'block' : 'none';
   ['title', 'join', 'lobby'].forEach((s) => {
     $('screen-' + s).classList.toggle('show', s === name);
   });
@@ -107,13 +225,16 @@ function leaveLobby() {
   showScreen('title');
 }
 
-// Build the map and time buttons once
+// Build the map and time buttons once (the map buttons wrap onto more lines if needed)
+$('mapBtns').style.flexWrap = 'wrap';
+$('mapBtns').style.justifyContent = 'center';
+$('mapBtns').style.maxWidth = '640px';
 GAME_DATA.maps.forEach((m, i) => {
   const b = document.createElement('button');
   b.textContent = m.name;
   b.dataset.v = String(i);
   b.addEventListener('click', () => {
-    if (lobby && lobby.hostId === socket.id) socket.emit('setOptions', { map: i, time: lobby.time });
+    if (lobby && lobby.hostId === socket.id) socket.emit('setOptions', { map: i });
   });
   $('mapBtns').appendChild(b);
 });
@@ -122,7 +243,7 @@ GAME_DATA.times.forEach((t) => {
   b.textContent = t + 's';
   b.dataset.v = String(t);
   b.addEventListener('click', () => {
-    if (lobby && lobby.hostId === socket.id) socket.emit('setOptions', { map: lobby.map, time: t });
+    if (lobby && lobby.hostId === socket.id) socket.emit('setOptions', { time: t });
   });
   $('timeBtns').appendChild(b);
 });
@@ -140,11 +261,18 @@ function renderLobby() {
     '</div>'
   ).join('');
 
-  $('mapBtns').querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === lobby.map));
+  // A custom map (from the editor) replaces the highlighted map button
+  $('mapBtns').querySelectorAll('button').forEach((b) =>
+    b.classList.toggle('on', !lobby.custom && Number(b.dataset.v) === lobby.map));
   $('timeBtns').querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === lobby.time));
   $('mapBtns').classList.toggle('locked', !isHost);
   $('timeBtns').classList.toggle('locked', !isHost);
-  $('hostHint').textContent = isHost ? '' : 'Only the host can change these.';
+
+  let hint = isHost ? '' : 'Only the host can change these.';
+  if (lobby.custom) {
+    hint = 'Custom map: ' + lobby.custom + (isHost ? ' (pick a map button to go back)' : '');
+  }
+  $('hostHint').textContent = hint;
 
   const start = $('startBtn');
   if (isHost) {
@@ -194,99 +322,376 @@ $('lobbyCode').addEventListener('click', () => {
 });
 
 // =====================================================================
-//  The game scene
+//  Art (all drawn with code, no image files)
 // =====================================================================
-function makeSceneryTextures(scene) {
-  // Stars (shown only at night)
-  let g = scene.make.graphics({ x: 0, y: 0, add: false });
-  for (let i = 0; i < 150; i++) {
-    g.fillStyle(0xffffff, 0.35 + Math.random() * 0.65);
-    const s = Math.random() < 0.15 ? 2 : 1;
-    g.fillRect(Math.random() * 1200, Math.random() * 700, s, s);
-  }
-  g.generateTexture('stars', 1200, 700);
-  g.destroy();
 
-  // Sun
-  g = scene.make.graphics({ x: 0, y: 0, add: false });
-  g.fillStyle(0xffe27a, 0.10); g.fillCircle(70, 70, 70);
-  g.fillStyle(0xffe27a, 0.14); g.fillCircle(70, 70, 52);
-  g.fillStyle(0xffe27a, 0.22); g.fillCircle(70, 70, 38);
-  g.fillStyle(0xfff0a0, 1);    g.fillCircle(70, 70, 26);
-  g.fillStyle(0xffffff, 0.8);  g.fillCircle(70, 70, 16);
-  g.generateTexture('sun', 140, 140);
-  g.destroy();
+// Small seeded random generator: the same map always gets the same decorations,
+// so every player sees the same flowers and trees.
+function makeRng(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
-  // Moon
-  g = scene.make.graphics({ x: 0, y: 0, add: false });
-  g.fillStyle(0xfff3c4, 0.12); g.fillCircle(40, 40, 40);
-  g.fillStyle(0xfff3c4, 1);    g.fillCircle(40, 40, 28);
-  g.fillStyle(0xc9bf94, 0.5);
-  g.fillCircle(32, 32, 6);
-  g.fillCircle(50, 46, 5);
-  g.fillCircle(36, 50, 3);
-  g.generateTexture('moon', 80, 80);
-  g.destroy();
+function newG(scene) { return scene.make.graphics({ x: 0, y: 0, add: false }); }
 
-  // Cloud
-  g = scene.make.graphics({ x: 0, y: 0, add: false });
-  g.fillStyle(0xffffff, 1);
-  g.fillCircle(35, 32, 18);
-  g.fillCircle(62, 24, 22);
-  g.fillCircle(90, 32, 17);
-  g.fillRoundedRect(20, 30, 85, 20, 10);
-  g.generateTexture('cloud', 125, 50);
-  g.destroy();
-
-  // Platform tile: grass on top, dirt below
-  g = scene.make.graphics({ x: 0, y: 0, add: false });
-  g.fillStyle(0x6b4a34, 1);
-  g.fillRect(0, 0, 32, 20);
-  g.fillStyle(0x553a28, 1);
-  g.fillRect(6, 11, 3, 3);
-  g.fillRect(19, 14, 3, 3);
-  g.fillRect(26, 9, 2, 2);
-  g.fillStyle(0x3f9a55, 1);
-  g.fillRect(0, 0, 32, 7);
-  g.fillStyle(0x6fd17f, 1);
-  g.fillRect(0, 0, 32, 3);
-  g.fillStyle(0x3f9a55, 1);
-  g.fillTriangle(4, 7, 8, 11, 12, 7);
-  g.fillTriangle(18, 7, 22, 11, 26, 7);
-  g.generateTexture('tile', 32, 20);
-  g.destroy();
-
-  // Sword (hilt at the top, blade pointing down). 24 x 64.
-  g = scene.make.graphics({ x: 0, y: 0, add: false });
-  g.fillStyle(0x3a2a14, 1);
-  g.fillCircle(12, 3, 3.5);
-  g.fillStyle(0xd9a93a, 1);
-  g.fillCircle(12, 3, 2.2);
-  g.fillStyle(0x2a1a2e, 1);
-  g.fillRect(9, 5, 6, 11);
-  g.fillStyle(0x7a2c3c, 1);
-  g.fillRect(10, 6, 4, 2);
-  g.fillRect(10, 10, 4, 2);
-  g.fillRect(10, 14, 4, 1);
-  g.fillStyle(0x3a2a14, 1);
-  g.fillRoundedRect(1, 15, 22, 6, 3);
-  g.fillStyle(0xe8bb48, 1);
-  g.fillRoundedRect(2, 16, 20, 4, 2);
-  g.fillStyle(0x4a5368, 1);
-  g.fillTriangle(7, 21, 17, 21, 12, 64);
-  g.fillRect(7, 21, 10, 30);
-  g.fillStyle(0xdfe6f5, 1);
-  g.fillTriangle(8, 21, 16, 21, 12, 62);
-  g.fillRect(8, 21, 8, 29);
-  g.fillStyle(0xffffff, 1);
-  g.fillRect(9, 22, 2, 28);
-  g.fillStyle(0xaab4cc, 1);
-  g.fillRect(13, 22, 3, 28);
-  g.fillTriangle(13, 50, 16, 50, 12, 61);
-  g.generateTexture('sword', 24, 64);
+// Make one picture: fn draws it, then it is stored under "key"
+function mk(scene, key, w, h, fn) {
+  const g = newG(scene);
+  fn(g);
+  g.generateTexture(key, w, h);
   g.destroy();
 }
 
+// One repeating tile: colored top edge with a wavy underside, colored body below
+function drawTile(g, pal, h) {
+  g.fillStyle(pal.body, 1); g.fillRect(0, 0, 32, h);
+  g.fillStyle(pal.bodyDark, 1); g.fillRect(0, h - 3, 32, 3);
+  g.fillStyle(pal.dot, 1);
+  if (h <= 20) {
+    g.fillRect(7, 10, 3, 2); g.fillRect(22, 9, 3, 2);
+  } else {
+    g.fillRect(6, 14, 4, 4); g.fillRect(21, 20, 4, 4); g.fillRect(13, 31, 3, 3); g.fillRect(27, 12, 3, 3);
+  }
+  g.fillStyle(pal.grassDark, 1); g.fillRect(0, 0, 32, 6);
+  for (let k = 0; k < 4; k++) g.fillTriangle(k * 8, 5, k * 8 + 8, 5, k * 8 + 4, 10);
+  g.fillStyle(pal.grass, 1); g.fillRect(0, 0, 32, 3);
+}
+
+// Smooth rolling hills (white, so they can be tinted any color). The wave repeats
+// cleanly, so copies placed side by side join without a seam.
+function hillTexture(scene, key, w, h, base, a1, p1, a2, p2) {
+  mk(scene, key, w, h, (g) => {
+    g.fillStyle(0xffffff, 1);
+    g.beginPath();
+    g.moveTo(0, h);
+    for (let x = 0; x <= w; x += 16) {
+      const t = (x / w) * Math.PI * 2;
+      g.lineTo(x, base + Math.sin(t * p1) * a1 + Math.sin(t * p2 + 1) * a2);
+    }
+    g.lineTo(w, h);
+    g.closePath();
+    g.fillPath();
+  });
+}
+
+function makeBackgroundTextures(scene) {
+  hillTexture(scene, 'hillsFar', 1600, 260, 130, 50, 2, 18, 5);
+  hillTexture(scene, 'hillsNear', 1600, 200, 100, 30, 3, 12, 7);
+  hillTexture(scene, 'dunes', 1600, 300, 150, 60, 2, 20, 3);
+
+  // Far-away towers and colonnades
+  mk(scene, 'ruins', 1600, 420, (g) => {
+    const H = 420;
+    g.fillStyle(0xffffff, 1);
+    [[60, 150, 300], [420, 120, 220], [820, 170, 340], [1220, 130, 250], [1470, 100, 200]].forEach(([x, w, h]) => {
+      g.fillRect(x, H - h, w, h);
+      g.fillRect(x - 10, H - h - 14, w + 20, 14);
+    });
+    [[215, 415], [545, 815], [995, 1215], [1355, 1465]].forEach(([a, b]) => {
+      for (let x = a; x < b - 12; x += 26) g.fillRect(x, H - 120, 12, 120);
+      g.fillRect(a, H - 134, b - a, 14);
+    });
+  });
+
+  // Far-away mountains
+  mk(scene, 'peaks', 1600, 420, (g) => {
+    const H = 420;
+    [[240, 440, 300], [600, 520, 390], [980, 560, 330], [1320, 480, 400], [1450, 280, 250]].forEach(([x, w, h]) => {
+      g.fillStyle(0xffffff, 1);
+      g.fillTriangle(x - w / 2, H, x, H - h, x + w / 2, H);
+      g.fillStyle(0x000000, 0.10);
+      g.fillTriangle(x, H - h, x + w / 2, H, x + w * 0.08, H);
+    });
+  });
+
+  // Far-away planets
+  mk(scene, 'orbs', 1600, 420, (g) => {
+    g.fillStyle(0xffffff, 1);
+    g.fillCircle(330, 230, 110); g.fillCircle(1000, 130, 58); g.fillCircle(1380, 300, 82);
+    g.fillStyle(0x000000, 0.14);
+    g.fillCircle(362, 252, 80);
+    g.lineStyle(9, 0xffffff, 0.8);
+    g.strokeEllipse(330, 230, 340, 64);
+  });
+
+  // Wall pattern (soft diamonds)
+  mk(scene, 'wallpat', 160, 160, (g) => {
+    g.fillStyle(0xffffff, 0.10);
+    g.fillTriangle(80, 10, 150, 80, 10, 80);
+    g.fillTriangle(10, 80, 150, 80, 80, 150);
+  });
+
+  // Stars (shown only at night and in space)
+  mk(scene, 'stars', 1024, 512, (g) => {
+    for (let i = 0; i < 160; i++) {
+      g.fillStyle(0xffffff, 0.35 + Math.random() * 0.65);
+      const s = Math.random() < 0.15 ? 2 : 1;
+      g.fillRect(Math.random() * 1024, Math.random() * 512, s, s);
+    }
+  });
+
+  mk(scene, 'sun', 140, 140, (g) => {
+    g.fillStyle(0xffe27a, 0.10); g.fillCircle(70, 70, 70);
+    g.fillStyle(0xffe27a, 0.14); g.fillCircle(70, 70, 52);
+    g.fillStyle(0xffe27a, 0.22); g.fillCircle(70, 70, 38);
+    g.fillStyle(0xfff0a0, 1);    g.fillCircle(70, 70, 26);
+    g.fillStyle(0xffffff, 0.8);  g.fillCircle(70, 70, 16);
+  });
+
+  mk(scene, 'moon', 80, 80, (g) => {
+    g.fillStyle(0xfff3c4, 0.12); g.fillCircle(40, 40, 40);
+    g.fillStyle(0xfff3c4, 1);    g.fillCircle(40, 40, 28);
+    g.fillStyle(0xc9bf94, 0.5);
+    g.fillCircle(32, 32, 6); g.fillCircle(50, 46, 5); g.fillCircle(36, 50, 3);
+  });
+
+  mk(scene, 'cloud', 125, 50, (g) => {
+    g.fillStyle(0xffffff, 1);
+    g.fillCircle(35, 32, 18); g.fillCircle(62, 24, 22); g.fillCircle(90, 32, 17);
+    g.fillRoundedRect(20, 30, 85, 20, 10);
+  });
+}
+
+function makeGameTextures(scene) {
+  // Sword (hilt at the top, blade pointing down). 24 x 64.
+  mk(scene, 'sword', 24, 64, (g) => {
+    g.fillStyle(0x3a2a14, 1); g.fillCircle(12, 3, 3.5);
+    g.fillStyle(0xd9a93a, 1); g.fillCircle(12, 3, 2.2);
+    g.fillStyle(0x2a1a2e, 1); g.fillRect(9, 5, 6, 11);
+    g.fillStyle(0x7a2c3c, 1); g.fillRect(10, 6, 4, 2); g.fillRect(10, 10, 4, 2); g.fillRect(10, 14, 4, 1);
+    g.fillStyle(0x3a2a14, 1); g.fillRoundedRect(1, 15, 22, 6, 3);
+    g.fillStyle(0xe8bb48, 1); g.fillRoundedRect(2, 16, 20, 4, 2);
+    g.fillStyle(0x4a5368, 1); g.fillTriangle(7, 21, 17, 21, 12, 64); g.fillRect(7, 21, 10, 30);
+    g.fillStyle(0xdfe6f5, 1); g.fillTriangle(8, 21, 16, 21, 12, 62); g.fillRect(8, 21, 8, 29);
+    g.fillStyle(0xffffff, 1); g.fillRect(9, 22, 2, 28);
+    g.fillStyle(0xaab4cc, 1); g.fillRect(13, 22, 3, 28); g.fillTriangle(13, 50, 16, 50, 12, 61);
+  });
+
+  // Arrow that floats above your own character
+  mk(scene, 'arrow', 20, 16, (g) => {
+    g.fillStyle(0x000000, 0.35); g.fillTriangle(1, 1, 19, 1, 10, 15);
+    g.fillStyle(0xffffff, 1);    g.fillTriangle(2, 0, 18, 0, 10, 13);
+  });
+
+  // Jump pad (52 x 16): a spring under a bouncy pink plate
+  mk(scene, 'pad', 52, 16, (g) => {
+    g.fillStyle(0x2a3050, 1); g.fillRoundedRect(6, 11, 40, 5, 2);
+    g.lineStyle(3, 0xcfd6f2, 1);
+    g.lineBetween(14, 11, 38, 8); g.lineBetween(38, 8, 14, 5);
+    g.fillStyle(0xff5a8a, 1); g.fillRoundedRect(2, 0, 48, 6, 3);
+    g.fillStyle(0xffa0bc, 1); g.fillRect(8, 1, 36, 2);
+  });
+
+  // Portal pieces (white, tinted with the color of each pair)
+  mk(scene, 'pFill', 48, 80, (g) => {
+    g.fillStyle(0xffffff, 0.30); g.fillEllipse(24, 40, 44, 76);
+    g.fillStyle(0xffffff, 0.35); g.fillEllipse(24, 40, 30, 56);
+    g.fillStyle(0xffffff, 0.8); g.fillEllipse(24, 40, 12, 28);
+  });
+  mk(scene, 'pRing', 48, 80, (g) => {
+    g.lineStyle(4, 0xffffff, 1); g.strokeEllipse(24, 40, 40, 72);
+  });
+
+  // Soft foreground pillar (drawn see-through in front of the ground)
+  mk(scene, 'fgPillar', 60, 200, (g) => {
+    g.fillStyle(0xffffff, 1); g.fillRoundedRect(0, 0, 60, 200, 30);
+  });
+
+  // Soft dust puff
+  mk(scene, 'puff', 20, 20, (g) => {
+    g.fillStyle(0xffffff, 0.5); g.fillCircle(10, 10, 10);
+    g.fillStyle(0xffffff, 0.9); g.fillCircle(10, 10, 6);
+  });
+}
+
+// Decorations (no physics: players walk straight through them)
+function makeDecoTextures(scene) {
+  // ---------- Meadow ----------
+  [0xff7aa8, 0xffc24a, 0xb48cff].forEach((color, i) => {
+    mk(scene, 'flower' + i, 28, 44, (g) => {
+      g.fillStyle(0x2f8a4d, 1); g.fillRect(13, 16, 3, 28); g.fillTriangle(14, 36, 5, 27, 14, 32);
+      g.fillStyle(color, 1);
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        g.fillCircle(14 + Math.cos(a) * 7.5, 13 + Math.sin(a) * 7.5, 5);
+      }
+      g.fillStyle(0xfff6c8, 1); g.fillCircle(14, 13, 4.5);
+    });
+  });
+
+  mk(scene, 'bush', 72, 38, (g) => {
+    g.fillStyle(0x2a9d55, 1); g.fillCircle(20, 24, 14); g.fillCircle(38, 18, 18); g.fillCircle(56, 24, 14); g.fillRect(8, 24, 56, 14);
+    g.fillStyle(0x238a49, 1); g.fillRect(8, 33, 56, 5);
+    g.fillStyle(0x58d681, 1); g.fillCircle(32, 12, 6); g.fillCircle(14, 20, 4);
+  });
+
+  mk(scene, 'tuft', 36, 22, (g) => {
+    g.fillStyle(0x2f9e55, 1); g.fillTriangle(2, 22, 12, 22, 7, 4); g.fillTriangle(12, 22, 24, 22, 18, 0); g.fillTriangle(24, 22, 34, 22, 30, 6);
+    g.fillStyle(0x58d681, 1); g.fillTriangle(12, 22, 18, 22, 18, 0);
+  });
+
+  mk(scene, 'tree', 96, 128, (g) => {
+    g.fillStyle(0x8a5a3a, 1); g.fillRect(42, 66, 12, 62);
+    g.fillStyle(0x6c4128, 1); g.fillRect(49, 66, 5, 62);
+    g.fillStyle(0x2a9d55, 1); g.fillCircle(48, 46, 34); g.fillCircle(24, 66, 22); g.fillCircle(72, 66, 22);
+    g.fillStyle(0x238a49, 1); g.fillCircle(62, 70, 16); g.fillCircle(78, 70, 12);
+    g.fillStyle(0x58d681, 1); g.fillCircle(38, 34, 14); g.fillCircle(20, 60, 6);
+  });
+
+  mk(scene, 'pine', 72, 120, (g) => {
+    g.fillStyle(0x8a5a3a, 1); g.fillRect(31, 92, 10, 28);
+    g.fillStyle(0x2aa36b, 1); g.fillTriangle(36, 6, 12, 46, 60, 46); g.fillTriangle(36, 26, 8, 70, 64, 70); g.fillTriangle(36, 48, 4, 98, 68, 98);
+    g.fillStyle(0x4fd08c, 1); g.fillTriangle(36, 6, 12, 46, 36, 46); g.fillTriangle(36, 26, 8, 70, 36, 70); g.fillTriangle(36, 48, 4, 98, 36, 98);
+  });
+
+  mk(scene, 'mushroom', 28, 28, (g) => {
+    g.fillStyle(0xf4e9d8, 1); g.fillRect(10, 14, 8, 14);
+    g.fillStyle(0xe5484d, 1); g.fillEllipse(14, 12, 28, 18);
+    g.fillStyle(0xffffff, 1); g.fillCircle(8, 10, 2.5); g.fillCircle(17, 7, 2.5); g.fillCircle(21, 13, 2);
+  });
+
+  mk(scene, 'rock', 40, 24, (g) => {
+    g.fillStyle(0x7f89ad, 1); g.fillEllipse(20, 16, 38, 22);
+    g.fillStyle(0xaab3d6, 1); g.fillEllipse(14, 11, 14, 8);
+  });
+
+  // ---------- Snow ----------
+  mk(scene, 'sTree', 84, 120, (g) => {
+    g.fillStyle(0x7a84d6, 1); g.fillRect(37, 60, 10, 60);
+    g.fillStyle(0x626cc0, 1); g.fillRect(43, 60, 4, 60);
+    g.fillStyle(0xdfe5ff, 1); g.fillCircle(42, 38, 30); g.fillCircle(20, 58, 18); g.fillCircle(64, 58, 18);
+    g.fillStyle(0xc2cbf7, 1); g.fillCircle(56, 62, 14); g.fillCircle(70, 60, 10);
+    g.fillStyle(0xffffff, 1); g.fillCircle(34, 28, 13); g.fillCircle(18, 52, 6);
+  });
+
+  mk(scene, 'sFir', 64, 112, (g) => {
+    g.fillStyle(0x7a84d6, 1); g.fillRect(28, 92, 8, 20);
+    g.fillStyle(0xaab4f2, 1); g.fillTriangle(32, 4, 10, 44, 54, 44); g.fillTriangle(32, 24, 6, 66, 58, 66); g.fillTriangle(32, 46, 2, 96, 62, 96);
+    g.fillStyle(0xffffff, 1); g.fillTriangle(32, 4, 20, 26, 44, 26); g.fillTriangle(32, 24, 17, 48, 47, 48); g.fillTriangle(32, 46, 12, 76, 52, 76);
+  });
+
+  mk(scene, 'sman', 44, 66, (g) => {
+    g.fillStyle(0xdbe3ff, 1); g.fillCircle(22, 48, 17); g.fillCircle(22, 26, 13);
+    g.fillStyle(0xffffff, 1); g.fillCircle(20, 46, 15); g.fillCircle(20, 24, 11.5);
+    g.fillStyle(0x2a2f55, 1); g.fillRect(10, 10, 22, 4); g.fillRect(14, 0, 14, 12);
+    g.fillStyle(0x1b1e3a, 1); g.fillCircle(17, 24, 1.6); g.fillCircle(24, 24, 1.6); g.fillCircle(20, 46, 1.6); g.fillCircle(20, 53, 1.6);
+    g.fillStyle(0xff8a3c, 1); g.fillTriangle(21, 27, 21, 30, 31, 29);
+    g.fillStyle(0xe8404f, 1); g.fillRect(9, 33, 22, 5); g.fillRect(24, 36, 6, 12);
+  });
+
+  mk(scene, 'cane', 32, 72, (g) => {
+    for (let i = 0; i < 7; i++) { g.fillStyle(i % 2 ? 0xffffff : 0xe8404f, 1); g.fillRect(4, 20 + i * 7, 7, 7); }
+    for (let i = 0; i <= 6; i++) {
+      const a = Math.PI + (i / 6) * Math.PI;
+      g.fillStyle(i % 2 ? 0xffffff : 0xe8404f, 1);
+      g.fillCircle(15.5 + Math.cos(a) * 8, 20 + Math.sin(a) * 8, 4);
+    }
+  });
+
+  mk(scene, 'sPile', 64, 26, (g) => {
+    g.fillStyle(0xd3dcff, 1); g.fillEllipse(32, 22, 62, 26);
+    g.fillStyle(0xffffff, 1); g.fillEllipse(30, 19, 56, 22);
+  });
+
+  // ---------- Desert ----------
+  mk(scene, 'palm', 96, 128, (g) => {
+    g.fillStyle(0xa8643c, 1);
+    for (let i = 0; i < 10; i++) g.fillRect(44 + Math.sin(i * 0.35) * 5 + i * 0.8, 126 - i * 9 - 9, 9 - i * 0.3, 10);
+    g.fillStyle(0x2fbf86, 1);
+    g.fillTriangle(50, 34, 2, 52, 36, 40); g.fillTriangle(50, 34, 94, 52, 62, 40);
+    g.fillTriangle(50, 34, 14, 16, 40, 30); g.fillTriangle(50, 34, 84, 16, 60, 30); g.fillTriangle(50, 34, 40, 6, 58, 28);
+    g.fillStyle(0x1f9a6c, 1); g.fillTriangle(50, 34, 2, 52, 40, 46); g.fillTriangle(50, 34, 94, 52, 60, 46);
+    g.fillStyle(0x8a4e2e, 1); g.fillCircle(46, 38, 4); g.fillCircle(55, 38, 4);
+  });
+
+  mk(scene, 'cactus', 40, 64, (g) => {
+    g.fillStyle(0x1f9e6e, 1);
+    g.fillRoundedRect(14, 2, 12, 62, 6);
+    g.fillRoundedRect(2, 22, 8, 22, 4); g.fillRect(6, 38, 10, 7);
+    g.fillRoundedRect(30, 12, 8, 24, 4); g.fillRect(24, 30, 10, 7);
+    g.fillStyle(0x3acf95, 1); g.fillRect(18, 8, 3, 50); g.fillRect(4, 26, 2, 14); g.fillRect(33, 16, 2, 16);
+  });
+
+  mk(scene, 'pyramid', 120, 80, (g) => {
+    g.fillStyle(0xf3c96e, 1); g.fillTriangle(60, 2, 2, 78, 118, 78);
+    g.fillStyle(0xd9a64a, 1); g.fillTriangle(60, 2, 60, 78, 118, 78);
+    g.fillStyle(0xb98532, 0.5);
+    for (let i = 1; i < 5; i++) { const y = 2 + i * 15; const half = ((y - 2) / 76) * 58; g.fillRect(60 - half, y, half * 2, 1.5); }
+  });
+
+  mk(scene, 'sandRock', 44, 26, (g) => {
+    g.fillStyle(0xd49256, 1); g.fillEllipse(22, 17, 42, 24);
+    g.fillStyle(0xe8b077, 1); g.fillEllipse(16, 12, 16, 9);
+  });
+
+  mk(scene, 'dTuft', 30, 24, (g) => {
+    g.fillStyle(0xc9a04a, 1); g.fillTriangle(2, 24, 10, 24, 5, 6); g.fillTriangle(10, 24, 20, 24, 15, 0); g.fillTriangle(20, 24, 28, 24, 25, 8);
+    g.fillStyle(0xe2c273, 1); g.fillTriangle(10, 24, 15, 24, 15, 0);
+  });
+
+  mk(scene, 'column', 30, 72, (g) => {
+    g.fillStyle(0xf1d9a0, 1); g.fillRect(6, 18, 18, 54); g.fillRect(3, 64, 24, 8);
+    g.fillTriangle(6, 18, 15, 6, 24, 18);
+    g.fillStyle(0xd9bd7a, 1); g.fillRect(11, 20, 2, 44); g.fillRect(17, 20, 2, 44);
+  });
+
+  // ---------- Space ----------
+  mk(scene, 'crystal', 44, 56, (g) => {
+    g.fillStyle(0x3fd8f0, 1); g.fillTriangle(22, 0, 10, 56, 34, 56);
+    g.fillStyle(0xbdf8ff, 1); g.fillTriangle(22, 0, 10, 56, 22, 56);
+    g.fillStyle(0xa56bff, 1); g.fillTriangle(8, 22, 0, 56, 16, 56); g.fillTriangle(36, 28, 28, 56, 44, 56);
+    g.fillStyle(0xd4b4ff, 1); g.fillTriangle(8, 22, 0, 56, 8, 56);
+  });
+
+  mk(scene, 'aRock', 46, 28, (g) => {
+    g.fillStyle(0x6d7599, 1); g.fillEllipse(23, 19, 44, 26);
+    g.fillStyle(0x9aa3cc, 1); g.fillEllipse(17, 13, 16, 9);
+    g.fillStyle(0x4a5173, 1); g.fillCircle(32, 20, 3);
+  });
+
+  mk(scene, 'dish', 52, 64, (g) => {
+    g.fillStyle(0x8892b8, 1); g.fillRect(24, 26, 4, 38); g.fillRect(16, 60, 20, 4);
+    g.fillStyle(0xc9d0ee, 1); g.fillEllipse(26, 22, 44, 16);
+    g.fillStyle(0xaab3d6, 1); g.fillEllipse(26, 24, 36, 8);
+    g.fillStyle(0xcfd6f2, 1); g.fillRect(25, 6, 2, 16);
+    g.fillStyle(0xff5a8a, 1); g.fillCircle(26, 6, 3);
+  });
+
+  mk(scene, 'flag', 30, 72, (g) => {
+    g.fillStyle(0xcfd6f2, 1); g.fillRect(6, 6, 3, 66); g.fillRect(2, 68, 12, 4);
+    g.fillStyle(0xff5a8a, 1); g.fillTriangle(9, 8, 28, 16, 9, 26);
+  });
+
+  mk(scene, 'dome', 100, 70, (g) => {
+    g.fillStyle(0x4a557f, 1); g.fillRect(2, 60, 96, 10);
+    g.fillStyle(0x7de9ff, 0.55);
+    g.beginPath(); g.arc(50, 62, 46, Math.PI, 0, false); g.closePath(); g.fillPath();
+    g.fillStyle(0xffffff, 0.5); g.fillEllipse(34, 34, 10, 18);
+    g.lineStyle(3, 0xbdf8ff, 0.9);
+    g.beginPath(); g.arc(50, 62, 46, Math.PI, 0, false); g.strokePath();
+  });
+}
+
+function makeSceneryTextures(scene) {
+  // Platform and ground tiles, one set per theme
+  Object.keys(THEMES).forEach((name) => {
+    const pal = THEMES[name].plat;
+    [['tile_', 16], ['ground_', 40]].forEach(([prefix, h]) => {
+      mk(scene, prefix + name, 32, h, (g) => drawTile(g, pal, h));
+    });
+  });
+  makeBackgroundTextures(scene);
+  makeGameTextures(scene);
+  makeDecoTextures(scene);
+}
+
+// =====================================================================
+//  The game scene
+// =====================================================================
 class MainScene extends Phaser.Scene {
   preload() {
     this.load.spritesheet('ninja', 'ninja.png', { frameWidth: 128, frameHeight: 128 });
@@ -298,67 +703,101 @@ class MainScene extends Phaser.Scene {
     jumpKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     this.prevVy = 0;
     this.wasOnGround = false;
+    this.onSlope = false;
     this.lastSecs = null;
     this.last = null;
     this.meCollider = null;
+    this.decor = [];
+    this.slopes = [];
+    this.curList = [];
+    this.pads = [];          // jump pads of this map
+    this.portalEnds = [];    // every portal end: { x, y, to } (to = index of its partner)
+    this.portalFx = [];      // the pulsing rings of each portal end
+    this.reserved = [];      // spots kept free of decoration
+    this.portalArmed = true; // false right after a teleport, until I step out of the portal
+    this.pTop = 0;           // my head and feet height at the end of the last frame
+    this.pBottom = 0;
+    this.slopeT = -1000;    // last time I stood on a slope
+    this.stepT = -1000;     // last time I stepped up off a slope onto a platform
+    this.dustAt = 0;
+    this.camSnap = true;
+    this.curMap = null;
+    this.themeKey = 'afternoon';
+
+    // The play area is 1600 x 900, with a very tall empty sky above it
+    this.physics.world.setBounds(0, -SKY_H, GAME_W, GAME_H + SKY_H);
 
     makeSceneryTextures(this);
 
-    // ----- Sky (drawn once per scene choice) -----
-    this.skyTex = this.textures.createCanvas('sky', 4, 2000);
-    this.sky = this.add.image(400, -700, 'sky')
-      .setOrigin(0.5, 0).setDisplaySize(4000, 2000).setDepth(-20);
+    // ----- Sky (drawn once per theme) -----
+    this.skyTex = this.textures.createCanvas('sky', 4, SKY_TOTAL);
+    this.sky = this.add.image(800, -SKY_H, 'sky')
+      .setOrigin(0.5, 0).setDisplaySize(8000, SKY_TOTAL).setDepth(-20);
 
-    this.stars = this.add.image(400, 250, 'stars').setDepth(-15).setAlpha(0);
-    this.sun = this.add.image(0, 0, 'sun').setDepth(-12);
-    this.moon = this.add.image(0, 0, 'moon').setDepth(-12);
+    this.stars = this.add.tileSprite(800, -900, 6000, 3400, 'stars').setDepth(-19).setAlpha(0);
+    this.sun = this.add.image(0, 0, 'sun').setDepth(-18);
+    this.moon = this.add.image(0, 0, 'moon').setDepth(-18);
 
+    // Clouds drift around in the big empty sky
     this.clouds = [];
-    [[100, 90, 14], [420, 150, 9], [700, 60, 18], [-300, 120, 12], [1100, 80, 16]].forEach(([x, y, speed]) => {
-      const c = this.add.image(x, y, 'cloud').setDepth(-5);
-      c.speed = speed;
+    const cr = makeRng(5);
+    for (let i = 0; i < 16; i++) {
+      const high = i >= 11;
+      const c = this.add.image(-400 + cr() * 2400, high ? -1300 + cr() * 900 : -340 + cr() * 420, 'cloud')
+        .setDepth(-17).setScale(1.2 + cr() * 1.6);
+      c.speed = 6 + cr() * 14;
       this.clouds.push(c);
+    }
+
+    // ----- Background layers that slide a little when the camera moves -----
+    this.layers = [0, 1, 2].map((i) => {
+      const imgs = [-1, 0, 1].map((k) =>
+        this.add.image(800 + k * 1600, 860, 'hillsFar').setOrigin(0.5, 1).setDepth(-16 + i));
+      return { imgs, f: [0.85, 0.7, 0.55][i] };
     });
 
-    // Color tint over the scene, below the HUD
-    this.overlay = this.add.rectangle(400, 300, 3000, 2000, 0x000000, 0)
-      .setDepth(15).setVisible(false);
+    // ----- Ground below the level, and the side walls that mark its edges -----
+    this.below = this.add.rectangle(800, 1500, 8000, 1200, 0x000000).setDepth(-1);
+    this.wallL = this.add.rectangle(-1000, -500, 2000, 6000, 0x000000).setDepth(3);
+    this.wallR = this.add.rectangle(GAME_W + 1000, -500, 2000, 6000, 0x000000).setDepth(3);
+    this.add.tileSprite(-1000, -500, 2000, 6000, 'wallpat').setDepth(3);
+    this.add.tileSprite(GAME_W + 1000, -500, 2000, 6000, 'wallpat').setDepth(3);
+    this.add.rectangle(-6, -500, 12, 6000, 0xffffff, 0.25).setDepth(3);
+    this.add.rectangle(GAME_W + 6, -500, 12, 6000, 0xffffff, 0.25).setDepth(3);
 
-    // ----- Level -----
-    // Decorative ground that continues past the play area on wide windows
-    this.add.rectangle(400, 1000, 3000, 800, 0x553a28).setDepth(-1);
-    this.add.tileSprite(400, 590, 3000, 20, 'tile').setDepth(-1);
+    // Color tint over the scene (sunset and night)
+    this.overlay = this.add.rectangle(800, -500, 8000, 6000, 0x000000, 0)
+      .setDepth(15).setVisible(false);
 
     this.platforms = this.add.group();   // filled by buildMap() at the start of each round
 
-    // ----- HUD -----
-    this.status = this.add.text(10, 10, '', { fontSize: '20px', color: '#ffffff' }).setDepth(30);
-    this.timer = this.add.text(400, 8, '', {
-      fontSize: '36px', color: '#ffffff', fontStyle: 'bold',
-    }).setOrigin(0.5, 0).setDepth(30);
-    this.center = this.add.text(400, 300, '', {
-      fontSize: '32px', color: '#ffffff', align: 'center',
-      backgroundColor: '#000000aa', padding: { x: 20, y: 14 },
-    }).setOrigin(0.5).setDepth(31).setVisible(false);
+    // ----- Dust puffs (a small fixed set that gets reused) -----
+    this.puffs = [];
+    for (let i = 0; i < PUFF_POOL; i++) {
+      const p = this.add.image(0, 0, 'puff').setDepth(4).setVisible(false);
+      p.vx = 0; p.vy = 0; p.age = 0; p.life = 1; p.size = 1;
+      this.puffs.push(p);
+    }
+    this.puffIdx = 0;
+
     // The sword on the back of whoever is IT (drawn behind the character)
     this.sword = this.add.image(0, 0, 'sword')
       .setOrigin(0.5, 0.5).setDepth(4).setVisible(false);
 
+
+
+
     this.input.keyboard.on('keydown-M', () => { Sfx.toggleMute(); });
     this.input.keyboard.on('keydown-F', () => { this.scale.toggleFullscreen(); });
 
-    // ----- Fit the 800x600 play area into whatever size the window is -----
-    const fit = () => {
-      const w = this.scale.width;
-      const h = this.scale.height;
-      const zoom = Math.min(w / GAME_W, h / GAME_H);
-      this.cameras.main.setZoom(zoom);
-      this.cameras.main.centerOn(GAME_W / 2, GAME_H / 2);
-    };
-    fit();
-    this.scale.on('resize', fit);
+    // ----- Camera starts showing the whole level -----
+    this.camZoom = Math.min(this.scale.width / GAME_W, this.scale.height / VIEW_H);
+    this.camX = GAME_W / 2;
+    this.camY = (VIEW_TOP + VIEW_BOTTOM) / 2;
+    this.cameras.main.setZoom(this.camZoom);
+    this.cameras.main.centerOn(this.camX, this.camY);
 
-    this.applySceneNow(settings.scene);
+    this.applyTheme(settings.scene);
 
     // The first round may have started while this scene was still loading
     if (pendingRound) {
@@ -367,17 +806,20 @@ class MainScene extends Phaser.Scene {
     }
   }
 
-  applySceneNow(name) {
-    const sc = SCENES[name] || SCENES.afternoon;
+  // Colors the sky, background and walls for one theme
+  applyTheme(key) {
+    const sc = THEMES[key] || THEMES.afternoon;
+    this.themeKey = THEMES[key] ? key : 'afternoon';
 
+    // Sky: one color up high, blending into the lower color around the level
     const ctx = this.skyTex.getContext();
-    const grad = ctx.createLinearGradient(0, 0, 0, 2000);
+    const grad = ctx.createLinearGradient(0, 0, 0, SKY_TOTAL);
     grad.addColorStop(0, sc.top);
-    grad.addColorStop(700 / 2000, sc.top);
-    grad.addColorStop(1300 / 2000, sc.bot);
+    grad.addColorStop((SKY_H - 420) / SKY_TOTAL, sc.top);
+    grad.addColorStop((SKY_H + 840) / SKY_TOTAL, sc.bot);
     grad.addColorStop(1, sc.bot);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 4, 2000);
+    ctx.fillRect(0, 0, 4, SKY_TOTAL);
     this.skyTex.refresh();
 
     if (sc.overlayAlpha > 0) {
@@ -389,26 +831,204 @@ class MainScene extends Phaser.Scene {
     this.stars.setAlpha(sc.stars);
     for (const c of this.clouds) c.setAlpha(sc.cloud);
 
-    if (sc.sun) {
-      this.sun.setVisible(true).setPosition(sc.sun.x, sc.sun.y).setTint(sc.sun.tint);
-    } else {
-      this.sun.setVisible(false);
+    if (sc.sun) this.sun.setVisible(true).setPosition(sc.sun.x, sc.sun.y).setTint(sc.sun.tint);
+    else this.sun.setVisible(false);
+    if (sc.moon) this.moon.setVisible(true).setPosition(sc.moon.x, sc.moon.y);
+    else this.moon.setVisible(false);
+
+    this.layers.forEach((L, i) => {
+      const [tex, tint, alpha, by] = sc.layers[i];
+      L.imgs.forEach((img) => img.setTexture(tex).setTint(tint).setAlpha(alpha).setY(by));
+    });
+
+    this.wallL.setFillStyle(sc.wall, 1);
+    this.wallR.setFillStyle(sc.wall, 1);
+    this.below.setFillStyle(sc.plat.bodyDark, 1);
+  }
+
+  // Called when the Scene setting changes
+  refreshTheme() {
+    if (this.curMap) this.buildMap(this.curMap.index, this.curMap.custom);
+    else this.applyTheme(settings.scene);
+  }
+
+  // index = built-in map number. custom = a platform list from the map editor (or null)
+  buildMap(index, custom) {
+    this.curMap = { index, custom };
+    const key = themeKeyFor(index, custom);
+    this.applyTheme(key);
+    const th = THEMES[this.themeKey];
+
+    this.platforms.clear(true, true);
+    for (const d of this.decor) d.destroy();
+    this.decor = [];
+    this.slopes = [];
+
+    this.pads = [];
+    this.portalEnds = [];
+    this.portalFx = [];
+    this.reserved = [];
+
+    const map = GAME_DATA.maps[index] || GAME_DATA.maps[0];
+    const list = custom ? custom.platforms : map.platforms;
+    this.curList = list;
+    const slopeList = custom ? (custom.slopes || []) : (map.slopes || []);
+    const seed = custom ? 77 : index;
+    const padList = custom ? (custom.pads || []) : (map.pads || []);
+    const portalList = custom ? (custom.portals || []) : (map.portals || []);
+    for (const [x, y] of padList) this.reserved.push([x, y]);
+    for (const [x1, y1, x2, y2] of portalList) { this.reserved.push([x1, y1]); this.reserved.push([x2, y2]); }
+
+    // Slopes: a tilted strip. The player code below makes them walkable.
+    slopeList.forEach(([x1, y1, x2, y2]) => {
+      // vt = how thick the strip is when measured straight up and down
+      this.slopes.push({ x1, y1, x2, y2, vt: 16 * Math.hypot(x2 - x1, y2 - y1) / (x2 - x1) });
+      const dx = x2 - x1, dy = y2 - y1;
+      const len = Math.hypot(dx, dy);
+      const cx = (x1 + x2) / 2 + (-dy / len) * 8;
+      const cy = (y1 + y2) / 2 + (dx / len) * 8;
+      const s = this.add.tileSprite(cx, cy, len, 16, 'tile_' + this.themeKey)
+        .setRotation(Math.atan2(dy, dx)).setDepth(0);
+      this.decor.push(s);
+    });
+
+    list.forEach(([x, y, w, h], i) => {
+      const ground = h > 24;
+      const p = this.add.tileSprite(x, y, w, h, (ground ? 'ground_' : 'tile_') + this.themeKey).setDepth(0);
+      this.physics.add.existing(p, true);
+      this.platforms.add(p);
+      this.decorate(th, seed, i, x, y, w, h, list);
+    });
+
+    // Jump pads
+    for (const [x, y] of padList) {
+      const img = this.add.image(x, y, 'pad').setOrigin(0.5, 1).setDepth(2);
+      this.decor.push(img);
+      this.pads.push({ x, y, img, t: -1000 });
     }
-    if (sc.moon) {
-      this.moon.setVisible(true).setPosition(sc.moon.x, sc.moon.y);
-    } else {
-      this.moon.setVisible(false);
+
+    // Portals come in pairs, one color per pair
+    portalList.forEach(([x1, y1, x2, y2], i) => {
+      const col = PORTAL_COLORS[i % PORTAL_COLORS.length];
+      const base = this.portalEnds.length;
+      [{ x: x1, y: y1 }, { x: x2, y: y2 }].forEach((e, k) => {
+        const cy = e.y - 40;
+        const fill = this.add.image(e.x, cy, 'pFill').setDepth(2).setTint(col);
+        const rings = [0, 1, 2].map(() => this.add.image(e.x, cy, 'pRing').setDepth(2).setTint(col));
+        this.decor.push(fill, ...rings);
+        this.portalFx.push(rings);
+        this.portalEnds.push({ x: e.x, y: e.y, to: base + (1 - k) });
+      });
+    });
+
+    // See-through shapes in front of the ground
+    const rnd = makeRng(seed * 7 + 5);
+    for (let i = 0; i < 5; i++) {
+      const s = 0.4 + rnd() * 0.5;
+      const d = this.add.image(100 + rnd() * 1400, GAME_H, 'fgPillar')
+        .setOrigin(0.5, 1).setScale(s).setDepth(6).setTint(th.fg).setAlpha(0.26);
+      this.decor.push(d);
     }
   }
 
-  buildMap(index) {
-    this.platforms.clear(true, true);
-    const map = GAME_DATA.maps[index] || GAME_DATA.maps[0];
-    for (const [x, y, w, h] of map.platforms) {
-      const p = this.add.tileSprite(x, y, w, h, 'tile').setDepth(0);
-      this.physics.add.existing(p, true);
-      this.platforms.add(p);
+  // How much free space there is above a spot (platforms and slopes in the way)
+  headroom(px, top, list) {
+    let room = 4000;
+    for (const [x, y, w, h] of list) {
+      const bottom = y + h / 2;
+      if (bottom < top - 2 && px > x - w / 2 - 24 && px < x + w / 2 + 24) room = Math.min(room, top - bottom);
     }
+    for (const s of this.slopes) {
+      if (px < s.x1 - 24 || px > s.x2 + 24) continue;
+      const t = Phaser.Math.Clamp((px - s.x1) / (s.x2 - s.x1), 0, 1);
+      const sy = s.y1 + (s.y2 - s.y1) * t;
+      if (sy < top - 2) room = Math.min(room, top - sy);
+    }
+    return room;
+  }
+
+  // Put a few decorations on a platform (just for looks). Few and spread out on purpose.
+  decorate(th, seed, i, x, y, w, h, list) {
+    const rnd = makeRng(seed * 1000 + i * 37 + 11);
+    const top = y - h / 2;
+    let count;
+    if (w < 150) count = rnd() < 0.4 ? 1 : 0;
+    else if (w < 300) count = rnd() < 0.75 ? 1 : 0;
+    else count = Math.min(6, Math.floor(w / 270));
+    if (!count) return;
+
+    let bigLeft = w >= 800 ? 2 : 1;
+    const slot = (w - 50) / count;
+
+    for (let k = 0; k < count; k++) {
+      const px = x - w / 2 + 25 + slot * (k + 0.2 + 0.6 * rnd());
+      const pool = th.deco.filter((d) => w >= d.min && (d.min < 220 || bigLeft > 0));
+      let total = 0;
+      for (const d of pool) total += d.wt;
+      let r = rnd() * total;
+      let pick = pool[0];
+      for (const d of pool) { r -= d.wt; if (r <= 0) { pick = d; break; } }
+      // Keep pads and portals clear of decoration
+      if (this.reserved.some(([rx, ry]) => Math.abs(ry - top) < 4 && Math.abs(rx - px) < 70)) continue;
+      const scale = 0.85 + rnd() * 0.3;
+
+      // Shrink to fit under whatever is above, or skip it
+      const room = this.headroom(px, top, list);
+      const img = this.add.image(px, top + 2, pick.k).setOrigin(0.5, 1).setDepth(1);
+      let s = scale;
+      if (img.height * s > room - 4) s = (room - 4) / img.height;
+      if (s < 0.55) { img.destroy(); continue; }
+      img.setScale(s);
+      if (pick.min >= 220) bigLeft--;
+      this.decor.push(img);
+    }
+  }
+
+  // Height of the nearest slope surface under x, if the feet are close to it
+  slopeHit(x, feet, up, down) {
+    let best = null;
+    for (const s of this.slopes) {
+      if (x < s.x1 || x > s.x2) continue;
+      const y = s.y1 + (s.y2 - s.y1) * (x - s.x1) / (s.x2 - s.x1);
+      if (feet >= y - up && feet <= y + down && (best === null || y < best.y)) {
+        best = { y, angle: Math.atan2(s.y2 - s.y1, s.x2 - s.x1) };
+      }
+    }
+    return best;
+  }
+
+  slopeAt(x, feet, up, down) {
+    const h = this.slopeHit(x, feet, up, down);
+    return h ? h.y : null;
+  }
+
+  // Shoot one dust puff (taken from the reusable set)
+  spawnPuff(x, y, vx, vy, size) {
+    const p = this.puffs[this.puffIdx];
+    this.puffIdx = (this.puffIdx + 1) % this.puffs.length;
+    p.setPosition(x, y).setVisible(true).setScale(size).setAlpha(0.6);
+    p.vx = vx; p.vy = vy; p.age = 0;
+    p.life = 350 + Math.random() * 150;
+    p.size = size;
+  }
+
+  updatePuffs(delta) {
+    for (const p of this.puffs) {
+      if (!p.visible) continue;
+      p.age += delta;
+      const t = p.age / p.life;
+      if (t >= 1) { p.setVisible(false); continue; }
+      p.x += (p.vx * delta) / 1000;
+      p.y += (p.vy * delta) / 1000;
+      p.setScale(p.size * (1 + t * 1.2));
+      p.setAlpha(0.6 * (1 - t));
+    }
+  }
+
+  landingPuffs(x, y) {
+    this.spawnPuff(x - 10, y, -45, -8, 0.4);
+    this.spawnPuff(x + 10, y, 45, -8, 0.4);
+    this.spawnPuff(x, y - 2, 0, -14, 0.3);
   }
 
   makeOther(p) {
@@ -417,16 +1037,21 @@ class MainScene extends Phaser.Scene {
     s.skin = p.skin;
     s.movedAt = 0;
     s.air = false;
+    s.tilt = 0;
+    s.wasAir = false;
+    s.dustAt = 0;
     return s;
   }
 
   // Called when the server starts a round: build the map and all the players
   beginRound(data) {
-    this.buildMap(data.map);
+    this.buildMap(data.map, data.custom);
 
     if (this.meCollider) { this.meCollider.destroy(); this.meCollider = null; }
     if (me) { me.destroy(); me = null; }
     for (const id in others) { others[id].destroy(); delete others[id]; }
+    this.portalArmed = true;
+    this.onSlope = false;
 
     for (const id in data.players) {
       const p = data.players[id];
@@ -448,6 +1073,7 @@ class MainScene extends Phaser.Scene {
     results = null;
     this.last = null;
     this.lastSecs = null;
+    this.camSnap = true;
     Sfx.roundStart();
   }
 
@@ -456,7 +1082,10 @@ class MainScene extends Phaser.Scene {
     if (!s) return;
     if (p.x < s.x - 0.5) s.setFlipX(true);
     else if (p.x > s.x + 0.5) s.setFlipX(false);
-    s.air = Math.abs(p.y - s.y) > 0.5;
+    // Walking on a slope changes the height too, so that does not count as being in the air
+    const hit = this.slopeHit(p.x, p.y + FEET_OFFSET, 8, 8);
+    s.air = Math.abs(p.y - s.y) > 0.5 && !hit;
+    s.tilt = hit ? hit.angle * SLOPE_TILT : 0;
     s.movedAt = this.time.now;
     s.runningX = Math.abs(p.x - s.x) > 0.5;
     s.setPosition(p.x, p.y);
@@ -473,30 +1102,200 @@ class MainScene extends Phaser.Scene {
     return id === socket.id ? me : others[id];
   }
 
+  // Zoom in when players are close together, zoom out when they are far apart.
+  // The ground stays at the bottom of the screen, and the sky fills the space above.
+  updateCamera(delta, snap) {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const baseZoom = Math.min(w / GAME_W, h / VIEW_H);   // zoom that shows the whole level
+
+    let minX = me.x, maxX = me.x, minY = me.y, maxY = me.y;
+    for (const id in others) {
+      const s = others[id];
+      if (s.x < minX) minX = s.x;
+      if (s.x > maxX) maxX = s.x;
+      if (s.y < minY) minY = s.y;
+      if (s.y > maxY) maxY = s.y;
+    }
+
+    const needW = (maxX - minX) + CAM_PAD_X * 2;
+    const needH = (maxY - minY) + CAM_PAD_Y * 2;
+    let targetZoom = Math.min(w / needW, h / needH);
+    targetZoom = Math.max(baseZoom, Math.min(baseZoom * CAM_MAX_ZOOM, targetZoom));
+
+    const k = snap ? 1 : Math.min(1, delta * 0.005);
+    this.camZoom += (targetZoom - this.camZoom) * k;
+    if (this.camZoom < baseZoom) this.camZoom = baseZoom;
+
+    // Aim at the middle of the players, but never show beyond the level edges
+    const halfW = w / this.camZoom / 2;
+    const halfH = h / this.camZoom / 2;
+    let tx = (minX + maxX) / 2;
+    let ty = (minY + maxY) / 2;
+    tx = halfW >= GAME_W / 2 ? GAME_W / 2 : Phaser.Math.Clamp(tx, halfW, GAME_W - halfW);
+    const lowY = -SKY_H + halfH;           // highest the camera can go
+    const highY = VIEW_BOTTOM - halfH;     // lowest the camera can go
+    ty = lowY > highY ? (lowY + highY) / 2 : Phaser.Math.Clamp(ty, lowY, highY);
+
+    this.camX += (tx - this.camX) * k;
+    this.camY += (ty - this.camY) * k;
+
+    this.cameras.main.setZoom(this.camZoom);
+    this.cameras.main.centerOn(this.camX, this.camY);
+  }
+
+  // Far layers slide less than near ones, which gives the feeling of depth
+  updateParallax() {
+    const dx = this.camX - GAME_W / 2;
+    for (const L of this.layers) {
+      const shift = dx * L.f;
+      L.imgs[0].x = 800 - 1600 + shift;
+      L.imgs[1].x = 800 + shift;
+      L.imgs[2].x = 800 + 1600 + shift;
+    }
+  }
+
   update(time, delta) {
     if (currentScreen !== 'game') return;
 
     // Drifting clouds
     for (const c of this.clouds) {
       c.x += (c.speed * delta) / 1000;
-      if (c.x > 1300) c.x = -500;
+      if (c.x > 2300) c.x = -500;
     }
+
+    this.updatePuffs(delta);
 
     if (!me) return;
 
     // ----- Movement -----
-    if (cursors.left.isDown) { me.body.setVelocityX(-220); me.setFlipX(true); }
-    else if (cursors.right.isDown) { me.body.setVelocityX(220); me.setFlipX(false); }
+    if (cursors.left.isDown) { me.body.setVelocityX(-RUN_SPEED); me.setFlipX(true); }
+    else if (cursors.right.isDown) { me.body.setVelocityX(RUN_SPEED); me.setFlipX(false); }
     else me.body.setVelocityX(0);
 
-    const onGround = me.body.blocked.down || me.body.touching.down;
+    // Slopes: when the feet reach a slope surface, stand on it like a floor.
+    // Going up (jumping) passes through, so slopes work like one-way platforms.
+    let onSlope = false;
+    let tiltTarget = 0;
+    if (this.slopes.length && me.body.velocity.y >= 0 && time - this.stepT > 150) {
+      const feet = me.body.bottom;
+      const hit = this.slopeHit(me.x, feet, this.onSlope ? 12 : 3, 14 + me.body.velocity.y / 30);
+      if (hit) {
+        me.y += hit.y - feet;
+        me.body.setVelocityY(0);
+        onSlope = true;
+        this.slopeT = time;
+        tiltTarget = hit.angle * SLOPE_TILT;
+      }
+    }
+    this.onSlope = onSlope;
+
+    // Slopes block you from below: you cannot jump up through them
+    if (this.slopes.length && me.body.velocity.y < 0) {
+      const bottom = me.y + FEET_OFFSET;
+      const top = bottom - BODY_H;
+      let push = 0;
+      for (const sx of [me.x - 12, me.x, me.x + 12]) {
+        for (const s of this.slopes) {
+          if (sx < s.x1 || sx > s.x2) continue;
+          const under = s.y1 + (s.y2 - s.y1) * (sx - s.x1) / (s.x2 - s.x1) + s.vt;
+          if (this.pTop > under - 1 && top <= under) push = Math.max(push, under - top);
+          else if (this.pBottom > under - 1 && bottom <= under) push = Math.max(push, under - bottom);
+        }
+      }
+      if (push > 0) {
+        me.y += push + 0.5;
+        me.body.setVelocityY(0);
+      }
+    }
+
+    // Top of a slope: my body bumps the side of the platform it joins.
+    // If that happens just after walking on a slope, step up onto the platform.
+    let stepped = false;
+    const want = cursors.left.isDown ? -1 : cursors.right.isDown ? 1 : 0;
+    const bumped = (want < 0 && me.body.blocked.left) || (want > 0 && me.body.blocked.right);
+    if (bumped && time - this.slopeT < 200) {
+      const feet = me.y + FEET_OFFSET;
+      const edge = me.x + want * me.body.halfWidth;
+      for (const [px, py, pw, ph] of this.curList) {
+        const top = py - ph / 2;
+        const side = want < 0 ? px + pw / 2 : px - pw / 2;
+        if (Math.abs(edge - side) <= 6 && top <= feet + 1 && top >= feet - 30) {
+          me.y = top - FEET_OFFSET - 0.5;
+          me.x += want * 4;
+          me.body.setVelocityY(0);
+          stepped = true;
+          this.stepT = time;
+          break;
+        }
+      }
+    }
+    // Pushing against a wall does not count as running
+    const running = Math.abs(me.body.velocity.x) > 10 && !(bumped && !stepped);
+
+    // Lean along the slope (smoothly)
+    me.rotation += (tiltTarget - me.rotation) * Math.min(1, delta * 0.02);
+
+    const feetY = me.y + FEET_OFFSET;
+    let onGround = me.body.blocked.down || me.body.touching.down || onSlope || stepped;
+
+    // Jump pads: touch one with your feet and you are thrown high
+    if (this.pads.length && me.body.velocity.y >= 0) {
+      for (const p of this.pads) {
+        if (Math.abs(me.x - p.x) < 26 && feetY >= p.y - 8 && feetY <= p.y + 14) {
+          me.body.setVelocityY(PAD_VY);
+          p.t = time;
+          onGround = false;
+          Sfx.pad();
+          this.spawnPuff(me.x - 10, feetY, -40, -12, 0.4);
+          this.spawnPuff(me.x + 10, feetY, 40, -12, 0.4);
+          break;
+        }
+      }
+    }
+
+    // Portals: walk into one and you come out of its partner
+    if (this.portalEnds.length) {
+      let zone = -1;
+      for (let i = 0; i < this.portalEnds.length; i++) {
+        const e = this.portalEnds[i];
+        if (Math.abs(me.x - e.x) < 20 && Math.abs(me.y - (e.y - 40)) < 44) { zone = i; break; }
+      }
+      if (zone === -1) {
+        this.portalArmed = true;
+      } else if (this.portalArmed) {
+        const to = this.portalEnds[this.portalEnds[zone].to];
+        this.spawnPuff(me.x, me.y, 0, -30, 0.5);
+        me.x = to.x;
+        me.y = to.y - FEET_OFFSET - 1;
+        me.body.setVelocityY(0);
+        this.portalArmed = false;
+        Sfx.portal();
+        this.spawnPuff(to.x, to.y - 20, 0, -30, 0.5);
+      }
+    }
     if ((cursors.up.isDown || jumpKey.isDown) && onGround) {
       me.body.setVelocityY(-580);
       Sfx.jump();
+      this.spawnPuff(me.x - 8, feetY, -35, -10, 0.35);
+      this.spawnPuff(me.x + 8, feetY, 35, -10, 0.35);
     }
-    if (onGround && !this.wasOnGround && this.prevVy > 250) Sfx.land();
+    if (onGround && !this.wasOnGround && this.prevVy > 250) {
+      Sfx.land();
+      this.landingPuffs(me.x, feetY);
+    }
     this.wasOnGround = onGround;
     this.prevVy = me.body.velocity.y;
+
+    // Dust behind my feet while running
+    if (onGround && running && time > this.dustAt) {
+      const dir = me.flipX ? -1 : 1;
+      this.spawnPuff(me.x - dir * 10, feetY, -dir * 25, -12, 0.3);
+      this.dustAt = time + 110;
+    }
+
+    this.pBottom = me.y + FEET_OFFSET;
+    this.pTop = this.pBottom - BODY_H;
 
     if (!this.last || this.last.x !== me.x || this.last.y !== me.y) {
       socket.emit('move', { x: me.x, y: me.y });
@@ -507,17 +1306,46 @@ class MainScene extends Phaser.Scene {
     // frame 0 = idle, 1-4 = run, 5 = jump
     let f = 0;
     if (!onGround) f = 5;
-    else if (Math.abs(me.body.velocity.x) > 10) f = 1 + (Math.floor(time / 80) % 4);
+    else if (running) f = 1 + (Math.floor(time / 80) % 4);
     me.setFrame(me.skin * FRAMES_PER_SKIN + f);
 
     for (const id in others) {
       const s = others[id];
+      const moving = time - s.movedAt < 150;
       let of = 0;
-      if (time - s.movedAt < 150) {
+      if (moving) {
         if (s.air) of = 5;
         else if (s.runningX) of = 1 + (Math.floor(time / 80) % 4);
       }
       s.setFrame(s.skin * FRAMES_PER_SKIN + of);
+      s.rotation += ((s.tilt || 0) - s.rotation) * Math.min(1, delta * 0.02);
+
+      // Dust for other players too
+      const sFeet = s.y + FEET_OFFSET;
+      if (moving && !s.air && s.runningX && time > s.dustAt) {
+        const dir = s.flipX ? -1 : 1;
+        this.spawnPuff(s.x - dir * 10, sFeet, -dir * 25, -12, 0.3);
+        s.dustAt = time + 110;
+      }
+      if (s.wasAir && !s.air) this.landingPuffs(s.x, sFeet);
+      s.wasAir = s.air;
+    }
+
+    // ----- Camera and background -----
+    this.updateCamera(delta, this.camSnap);
+    this.camSnap = false;
+    this.updateParallax();
+
+    // Pads squash when used, portal rings pulse inward
+    for (const p of this.pads) {
+      const k = Math.min(1, (time - p.t) / 220);
+      p.img.setScale(1.15 - 0.15 * k, 0.45 + 0.55 * k);
+    }
+    for (const rings of this.portalFx) {
+      for (let r = 0; r < 3; r++) {
+        const ph = ((time / 1100) + r / 3) % 1;
+        rings[r].setScale(1 - ph * 0.7).setAlpha(Math.sin(ph * Math.PI));
+      }
     }
 
     // ----- Who is "it" -----
@@ -534,7 +1362,7 @@ class MainScene extends Phaser.Scene {
       this.sword
         .setVisible(true)
         .setPosition(itSprite.x - 7 * dir, itSprite.y - 1)
-        .setRotation(-0.7 * dir + sway)
+        .setRotation(-0.7 * dir + sway + itSprite.rotation)
         .setFlipX(dir === -1)
         .setAlpha(flickering ? 0.4 : 1);
     } else {
@@ -546,18 +1374,21 @@ class MainScene extends Phaser.Scene {
 
     if (phase === 'playing') {
       const secs = Math.ceil(gameState.timeLeft / 1000);
-      this.timer.setText(secs + 's');
-      this.timer.setColor(secs <= 5 ? '#ff5555' : '#ffffff');
-      if (secs !== this.lastSecs && secs <= 5 && secs > 0) Sfx.tick();
+      const low = secs <= 5;
+      setText(hud.timer, String(secs));
+      setColor(hud.timer, low ? '#ff6b6b' : '#ffffff');
+      setAnim(hud.timer, low ? 'tagPulse 0.5s ease-in-out infinite' : '');
+      if (secs !== this.lastSecs && low && secs > 0) Sfx.tick();
       this.lastSecs = secs;
-      this.status.setText(
-        itId === socket.id
-          ? 'You are IT! Tag someone before time runs out!'
-          : 'Run away! Don\'t be IT when the timer ends!'
-      );
+
+      const iAmIt = itId === socket.id;
+      setText(hud.status, iAmIt ? "YOU'RE IT! Tag someone!" : 'RUN AWAY!');
+      setBg(hud.status, iAmIt ? '#ff4d5e' : '#2fbf71');
+      setShown(hud.status, true);
     } else {
-      this.timer.setText('');
-      this.status.setText('');
+      setText(hud.timer, '');
+      setAnim(hud.timer, '');
+      setShown(hud.status, false);
       this.lastSecs = null;
     }
 
@@ -572,10 +1403,10 @@ class MainScene extends Phaser.Scene {
         text.push('Someone else was IT and loses.');
       }
       text.push('', 'Back to the lobby soon...');
-      this.center.setText(text.join('\n'));
-      this.center.setVisible(true);
+      setText(hud.center, text.join('\n'));
+      setShown(hud.center, true);
     } else {
-      this.center.setVisible(false);
+      setShown(hud.center, false);
     }
   }
 }

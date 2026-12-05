@@ -17,9 +17,11 @@ const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 8;
 const SKIN_COUNT = 8;        // number of colors in ninja.png
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const MAX_CUSTOM_PLATFORMS = 40;
 
-// Every lobby is a "room": { code, hostId, players, itId, immuneUntil, phase, phaseEnd, map, time }
+// Every lobby is a "room": { code, hostId, players, itId, immuneUntil, phase, phaseEnd, map, time, customMap }
 // phase: 'lobby' | 'playing' | 'results'
+// customMap: null, or { name, platforms, slopes, pads, portals } sent from the map editor (kept in memory only)
 const rooms = {};
 
 function makeCode() {
@@ -32,7 +34,7 @@ function makeCode() {
 }
 
 function spawnPoint() {
-  return { x: 80 + Math.random() * 640, y: 540 };
+  return { x: 100 + Math.random() * (GAME_DATA.width - 200), y: GAME_DATA.spawnY };
 }
 
 function freeSkin(room) {
@@ -48,6 +50,7 @@ function lobbyInfo(room) {
     code: room.code,
     hostId: room.hostId,
     map: room.map,
+    custom: room.customMap ? room.customMap.name : null,
     time: room.time,
     phase: room.phase,
     players,
@@ -56,6 +59,51 @@ function lobbyInfo(room) {
 
 function emitLobby(room) {
   io.to(room.code).emit('lobbyUpdate', lobbyInfo(room));
+}
+
+// Check a map that came from the editor. Returns a clean copy, or null if it is not OK.
+function cleanMap(data) {
+  if (!data || !Array.isArray(data.platforms)) return null;
+  const list = data.platforms;
+  if (list.length < 1 || list.length > MAX_CUSTOM_PLATFORMS) return null;
+  const platforms = [];
+  for (const p of list) {
+    if (!Array.isArray(p) || p.length !== 4) return null;
+    const [x, y, w, h] = p.map((v) => Math.round(Number(v)));
+    if (![x, y, w, h].every(Number.isFinite)) return null;
+    if (x < 0 || x > GAME_DATA.width || y < 0 || y > GAME_DATA.height) return null;
+    if (w < 20 || w > GAME_DATA.width || h < 10 || h > 40) return null;
+    platforms.push([x, y, w, h]);
+  }
+  const name = String(data.name || 'Custom').replace(/[^A-Za-z0-9 ]/g, '').trim().slice(0, 16) || 'Custom';
+  const num = (v) => Math.round(Number(v));
+  const inLevel = (x, y) => x >= 0 && x <= GAME_DATA.width && y >= 0 && y <= GAME_DATA.height;
+  const slopes = [];
+  for (const s of (Array.isArray(data.slopes) ? data.slopes : [])) {
+    if (!Array.isArray(s) || s.length !== 4) return null;
+    const [x1, y1, x2, y2] = s.map(num);
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
+    if (!inLevel(x1, y1) || !inLevel(x2, y2)) return null;
+    if (x2 - x1 < 20 || Math.abs(y2 - y1) > (x2 - x1) * 1.2) return null;
+    slopes.push([x1, y1, x2, y2]);
+  }
+  const pads = [];
+  for (const p of (Array.isArray(data.pads) ? data.pads : [])) {
+    if (!Array.isArray(p) || p.length !== 2) return null;
+    const [x, y] = p.map(num);
+    if (![x, y].every(Number.isFinite) || !inLevel(x, y)) return null;
+    pads.push([x, y]);
+  }
+  const portals = [];
+  for (const p of (Array.isArray(data.portals) ? data.portals : [])) {
+    if (!Array.isArray(p) || p.length !== 4) return null;
+    const [x1, y1, x2, y2] = p.map(num);
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
+    if (!inLevel(x1, y1) || !inLevel(x2, y2)) return null;
+    portals.push([x1, y1, x2, y2]);
+  }
+  if (slopes.length > 20 || pads.length > 10 || portals.length > 4) return null;
+  return { name, platforms, slopes, pads, portals };
 }
 
 function randomPlayerId(room) {
@@ -87,6 +135,7 @@ function startRound(room) {
   room.immuneUntil = Date.now() + TAG_COOLDOWN;
   io.to(room.code).emit('roundStart', {
     map: room.map,
+    custom: room.customMap ? { platforms: room.customMap.platforms, slopes: room.customMap.slopes, pads: room.customMap.pads, portals: room.customMap.portals } : null,
     players: room.players,
     itId: room.itId,
     immune: TAG_COOLDOWN,
@@ -192,6 +241,7 @@ io.on('connection', (socket) => {
       phaseEnd: 0,
       map: 0,
       time: 60,
+      customMap: null,
     };
     rooms[code] = room;
     joinRoom(socket, room);
@@ -212,14 +262,41 @@ io.on('connection', (socket) => {
     joinRoom(socket, room);
   });
 
+  // Host picks a built-in map and/or a time. Picking a built-in map removes the custom map.
   socket.on('setOptions', (opts) => {
     const room = rooms[socket.roomCode];
     if (!room || room.hostId !== socket.id || room.phase !== 'lobby') return;
-    const map = Number(opts && opts.map);
-    const time = Number(opts && opts.time);
-    if (Number.isInteger(map) && map >= 0 && map < GAME_DATA.maps.length) room.map = map;
-    if (GAME_DATA.times.includes(time)) room.time = time;
+    if (opts && opts.map !== undefined) {
+      const map = Number(opts.map);
+      if (Number.isInteger(map) && map >= 0 && map < GAME_DATA.maps.length) {
+        room.map = map;
+        room.customMap = null;
+      }
+    }
+    if (opts && opts.time !== undefined) {
+      const time = Number(opts.time);
+      if (GAME_DATA.times.includes(time)) room.time = time;
+    }
     emitLobby(room);
+  });
+
+  // A map sent from the editor page (editor.html), by lobby code
+  socket.on('uploadMap', (data) => {
+    const reply = (ok, msg) => socket.emit('mapResult', { ok, msg });
+    const now = Date.now();
+    if (socket.lastUpload && now - socket.lastUpload < 1000) return reply(false, 'Slow down a little.');
+    socket.lastUpload = now;
+
+    const code = String((data && data.code) || '').trim().toUpperCase();
+    const room = rooms[code];
+    if (!room) return reply(false, 'No lobby with that code.');
+    if (room.phase !== 'lobby') return reply(false, 'That game is in progress. Try again when the lobby is back.');
+    const map = cleanMap(data);
+    if (!map) return reply(false, 'That map is not valid (1 to 40 platforms, up to 20 slopes, 10 pads, 4 portal pairs).');
+
+    room.customMap = map;
+    emitLobby(room);
+    reply(true, 'Sent! The lobby will use "' + map.name + '" in the next round.');
   });
 
   socket.on('startGame', () => {

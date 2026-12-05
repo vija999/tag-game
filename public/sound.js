@@ -78,6 +78,8 @@ const Sfx = (() => {
     gotTagged() { tone(200, 0.35, 'sawtooth', 0.2, 60); noise(0.2, 0.15); },
     blip() { tone(500, 0.08, 'square', 0.06, 300); },
     tick() { tone(900, 0.07, 'square', 0.1); },
+    pad() { tone(260, 0.22, 'square', 0.12, 980); tone(520, 0.18, 'triangle', 0.08, 1300, 0.04); },
+    portal() { tone(380, 0.22, 'sine', 0.14, 1100); tone(1100, 0.22, 'sine', 0.1, 300, 0.1); },
     roundStart() {
       [262, 330, 392, 523].forEach((f, i) => tone(f, 0.18, 'square', 0.12, null, i * 0.1));
     },
