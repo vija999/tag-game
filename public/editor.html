@@ -10,22 +10,37 @@
       h1 { margin: 0; font-size: 28px; letter-spacing: 2px; }
       a { color: #ffd23f; }
       .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-      button, select, input, textarea {
+      button, select, input[type=text], input[type=number], textarea {
         font: bold 15px "Trebuchet MS", Arial, sans-serif; border-radius: 10px; border: 2px solid #fff;
         background: rgba(0, 0, 0, 0.35); color: #fff; padding: 7px 12px;
       }
+      select option { color: #000; }
       button { cursor: pointer; }
       button.orange { background: #ff7a3c; border-color: #ff7a3c; }
       button.teal { background: #19b3a6; border-color: #19b3a6; }
       button.violet { background: #7b5cff; border-color: #7b5cff; }
       button.on { background: #ffd23f; color: #222; border-color: #ffd23f; }
+      button.sty { padding: 4px 10px 4px 4px; display: flex; align-items: center; gap: 6px; font-size: 14px; }
+      button.sty canvas { width: 44px; height: 22px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.5); image-rendering: pixelated; cursor: pointer; background: none; }
+      label.chk { display: flex; align-items: center; gap: 6px; font-weight: bold; cursor: pointer; }
+      input[type=checkbox] { width: 18px; height: 18px; }
       input#code { width: 4.2em; text-transform: uppercase; text-align: center; letter-spacing: 4px; font-size: 20px; color: #ffd23f; }
       input#name { width: 10em; }
-      canvas { width: 100%; border-radius: 12px; border: 3px solid #fff; background: #4a9be8; cursor: crosshair; display: block; }
+      input#thick { width: 4.5em; }
+      canvas#cv { width: 100%; border-radius: 12px; border: 3px solid #fff; background: #4a9be8; cursor: crosshair; display: block; }
       textarea { width: 100%; box-sizing: border-box; height: 130px; font: 13px Consolas, monospace; }
       .help { font-size: 14px; opacity: 0.85; line-height: 1.5; }
       #toolHint { font-size: 15px; color: #bde8ff; min-height: 22px; }
       #msg { min-height: 20px; color: #ffd23f; font-size: 16px; }
+      #assistBox { background: rgba(0,0,0,0.35); border: 2px solid #fff; border-radius: 12px; padding: 10px 12px; }
+      #assistBox h2 { margin: 0 0 6px 0; font-size: 18px; letter-spacing: 1px; }
+      .iss { padding: 5px 8px; margin: 3px 0; border-radius: 8px; font-size: 14px; line-height: 1.35; cursor: pointer; border-left: 6px solid; background: rgba(255,255,255,0.07); }
+      .iss:hover { background: rgba(255,255,255,0.16); }
+      .iss.bad { border-color: #ff6b6b; }
+      .iss.warn { border-color: #ffb347; }
+      .iss.info { border-color: #8fd3ff; }
+      .iss.ok { border-color: #7dff9a; cursor: default; }
+      .hidden { display: none !important; }
     </style>
   </head>
   <body>
@@ -33,9 +48,9 @@
       <div class="row"><h1>MAP EDITOR</h1><a href="/">&larr; back to the game</a></div>
 
       <div class="help">
-        Pick a block type below, then draw on the map. Players start along the dashed line near the bottom.
-        A player jumps about 140 high, so keep platforms less than about 110 above each other
-        (a jump pad throws you about 300 high). Press <b>Delete</b> to remove the selected thing.
+        Pick a block type, then draw on the map. Players start along the dashed line near the bottom.
+        A player jumps about 140 high (a jump pad throws you about 300 high). Press <b>Delete</b> to remove the selected thing.
+        The <b>Assistant</b> below the map tells you about overlaps and things that may not work. It only advises, you decide.
       </div>
 
       <div class="row">
@@ -45,11 +60,25 @@
         <button id="toolPad" data-tool="pad">Jump pad</button>
         <button id="toolPortal" data-tool="portal">Portal pair</button>
       </div>
+      <div class="row" id="styleRow"><span>Texture:</span></div>
       <div id="toolHint"></div>
 
       <div class="row">
-        <span>Map name</span><input id="name" maxlength="16" value="My Map" />
+        <span>Map name</span><input type="text" id="name" maxlength="16" value="My Map" />
+        <span>Look</span>
+        <select id="world">
+          <option value="meadow">Meadow (uses the Scene setting)</option>
+          <option value="snow">Snow</option>
+          <option value="desert">Desert</option>
+          <option value="space">Space</option>
+        </select>
         <span>Start from</span><select id="startFrom"></select>
+      </div>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="freeMode" /> Free mode (no limits)</label>
+        <label class="chk"><input type="checkbox" id="snapOn" checked /> Snap to grid</label>
+        <label class="chk"><input type="checkbox" id="assistOn" checked /> Assistant</label>
+        <span id="thickWrap" class="hidden">Thickness <input type="number" id="thick" min="4" max="300" value="16" /></span>
         <button id="delBtn">Delete selected</button>
         <button id="clearBtn">Clear all</button>
         <button id="testBtn" class="teal">TEST</button>
@@ -57,8 +86,13 @@
 
       <canvas id="cv"></canvas>
 
+      <div id="assistBox">
+        <h2>ASSISTANT</h2>
+        <div id="assist"></div>
+      </div>
+
       <div class="row">
-        <span>Lobby code</span><input id="code" maxlength="4" autocomplete="off" spellcheck="false" />
+        <span>Lobby code</span><input type="text" id="code" maxlength="4" autocomplete="off" spellcheck="false" />
         <button id="sendBtn" class="orange">SEND TO LOBBY</button>
       </div>
       <div id="msg"></div>
@@ -78,69 +112,217 @@
     <script src="/socket.io/socket.io.js"></script>
     <script>
       const $ = (id) => document.getElementById(id);
-      const W = GAME_DATA.width, H = GAME_DATA.height, SNAP = 10, MIN_W = 20;
+      const W = GAME_DATA.width, H = GAME_DATA.height, SNAP = 10;
       const SPAWN_Y = GAME_DATA.spawnY, RUN = 250;
       const PCOL = ['#ff8a3c', '#3fd8f0', '#ff5ac8', '#7dff7a'];   // portal pair colors (same order as the game)
-      const MAX_SLOPES = 20, MAX_PADS = 10, MAX_PORTALS = 4;
+      const STYLES = GAME_DATA.styles;                              // 0 = theme of the Look
+      const STYLE_NAMES = ['Auto', 'Grass', 'Snow', 'Sand', 'Metal', 'Stone', 'Wood', 'Ice', 'Candy', 'Crystal'];
+      const LOOK_KIND = { meadow: 'grass', snow: 'snow', desert: 'sand', space: 'metal' };
+      const SKY = { meadow: ['#2e7fe8', '#bde8ff'], snow: ['#b3b8ff', '#8e9cf2'], desert: ['#2ee6a8', '#ffa88a'], space: ['#05061a', '#2b2f78'] };
       const cv = $('cv');
       cv.width = W; cv.height = H;
       const g = cv.getContext('2d');
 
-      const GROUND = () => [{ x: W / 2, y: 880, w: W, h: 40 }];
+      const GROUND = () => [{ x: W / 2, y: 880, w: W, h: 40, s: 0 }];
       let plats = GROUND();
       let slopes = [];      // { x1, y1, x2, y2 }
       let pads = [];        // { x, y }  (y = top of the platform it stands on)
       let portals = [];     // { x1, y1, x2, y2 }  one pair
       let pending = null;   // first end of a portal pair, waiting for its partner
       let tool = 'plat';
+      let curStyle = 0;
+      let world = 'meadow';
+      let free = false, snapOn = true, thick = 16;
       let sel = null;       // { t: 'p' | 's' | 'd' | 'o', i, k }
       let mode = null;
       let drag = null;
       let test = null;
       let keys = {};
       let socket = null;
+      let issues = [];
+      let flags = {};       // 'p3' -> 'bad' | 'warn' | 'info'
 
-      const snap = (v) => Math.round(v / SNAP) * SNAP;
+      const minW = () => (free ? 4 : 20);
+      const snap = (v) => (snapOn ? Math.round(v / SNAP) * SNAP : Math.round(v));
       const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
       const dist = (p, x, y) => Math.hypot(p.x - x, p.y - y);
+      const R = Math.round;
       function distSeg(p, ax, ay, bx, by) {
         const dx = bx - ax, dy = by - ay;
         const t = clamp(((p.x - ax) * dx + (p.y - ay) * dy) / (dx * dx + dy * dy), 0, 1);
         return Math.hypot(p.x - (ax + dx * t), p.y - (ay + dy * t));
       }
 
+      // ---------- block pictures (same designs as the game) ----------
+      const tileCache = {}, patCache = {};
+      function tileCanvas(kind, h) {
+        const key = kind + h;
+        if (tileCache[key]) return tileCache[key];
+        const c = document.createElement('canvas'); c.width = 32; c.height = h;
+        const x = c.getContext('2d');
+        const big = h > 20;
+        const Rc = (col, a, b, w, hh, al) => { x.globalAlpha = al === undefined ? 1 : al; x.fillStyle = col; x.fillRect(a, b, w, hh); x.globalAlpha = 1; };
+        const Tr = (col, x1, y1, x2, y2, x3, y3, al) => { x.globalAlpha = al === undefined ? 1 : al; x.fillStyle = col; x.beginPath(); x.moveTo(x1, y1); x.lineTo(x2, y2); x.lineTo(x3, y3); x.fill(); x.globalAlpha = 1; };
+        const Ci = (col, cx, cy, r) => { x.fillStyle = col; x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill(); };
+        const El = (col, cx, cy, w, hh) => { x.fillStyle = col; x.beginPath(); x.ellipse(cx, cy, w / 2, hh / 2, 0, 0, 7); x.fill(); };
+        if (kind === 'snow') {
+          Rc('#9aa6f5', 0, 0, 32, h); Rc('#7480e0', 0, h - 3, 32, 3);
+          for (let y = 12; y < h - 3; y += 12) Rc('#b2bcff', 0, y, 32, 1);
+          Rc('#b2bcff', big ? 10 : 16, big ? 12 : 9, 1, big ? 12 : 4);
+          Tr('#dbe3ff', 2, 8, 9, 8, 5, big ? 22 : 15); Tr('#dbe3ff', 19, 8, 24, 8, 21, big ? 17 : 13);
+          Rc('#cfd8ff', 0, 4, 32, 4); Rc('#ffffff', 0, 0, 32, 5);
+          Ci('#fff', 7, 5, 4); Ci('#fff', 17, 6, 4); Ci('#fff', 27, 5, 4);
+        } else if (kind === 'sand') {
+          Rc('#f2a65a', 0, 0, 32, h);
+          for (let y = 9; y < h - 3; y += 10) Rc('#f7bd7e', 0, y, 32, 3);
+          Rc('#d9803a', 0, h - 3, 32, 3);
+          for (let y = 14; y < h - 3; y += 10) Rc('#d9803a', 0, y, 32, 1);
+          Rc('#c96f2c', 6, big ? 20 : 10, 3, 2); Rc('#c96f2c', 22, big ? 31 : 11, 4, 2);
+          Rc('#f0b560', 0, 0, 32, 6); Rc('#ffe08f', 0, 0, 32, 5); Rc('#fff0c0', 0, 0, 32, 2);
+          El('#fff0c0', 8, 5, 14, 5); El('#fff0c0', 24, 5, 14, 5);
+        } else if (kind === 'metal') {
+          Rc('#3b4468', 0, 0, 32, h); Rc('#232a4a', 0, h - 3, 32, 3); Rc('#232a4a', 0, 0, 1, h);
+          Rc('#5a6591', 6, big ? 14 : 7, 20, 3); if (big) Rc('#5a6591', 6, 28, 20, 3);
+          Rc('#9aa6d8', 3, big ? 12 : 6, 2, 2); Rc('#9aa6d8', 28, big ? 12 : 6, 2, 2);
+          Rc('#2fb5d6', 0, 0, 32, 4); Rc('#6df0ff', 0, 0, 32, 2); Rc('#ffffff', 4, 0, 7, 1, 0.9); Rc('#ffffff', 20, 0, 7, 1, 0.9);
+        } else if (kind === 'stone') {
+          Rc('#7a8091', 0, 0, 32, h);
+          const rows = big ? 4 : 2, rh = h / rows;
+          for (let r = 0; r < rows; r++) {
+            Rc('#5e6475', 0, r * rh, 32, 1);
+            const j = r % 2 ? [8, 24] : [0, 16];
+            Rc('#5e6475', j[0], r * rh, 1, rh); Rc('#5e6475', j[1], r * rh, 1, rh);
+          }
+          Rc('#4b5062', 0, h - 3, 32, 3); Rc('#9aa0b0', 0, 0, 32, 4); Rc('#c4c9d6', 0, 0, 32, 2);
+          Rc('#5aa15a', 4, 3, 7, 3); Rc('#5aa15a', 21, 3, 5, 2);
+        } else if (kind === 'wood') {
+          Rc('#9a6236', 0, 0, 32, h);
+          for (let y = 8; y < h; y += 8) {
+            Rc('#6c4128', 0, y, 32, 1); Rc('#7f4d2a', 5, y - 5, 10, 1); Rc('#7f4d2a', 18, y - 3, 9, 1);
+            Rc('#3a2a14', 2, y - 4, 2, 2); Rc('#3a2a14', 28, y - 4, 2, 2);
+          }
+          Rc('#6c4128', 0, h - 3, 32, 3); Rc('#c98d52', 0, 0, 32, 3);
+        } else if (kind === 'ice') {
+          Rc('#8fd8f8', 0, 0, 32, h); Rc('#b9ecff', 0, 0, 32, Math.floor(h * 0.55));
+          Tr('#ffffff', 10, 3, 16, 3, 6, h - 3, 0.55); Tr('#ffffff', 24, 3, 28, 3, 21, h - 3, 0.55);
+          Rc('#ffffff', 14, big ? 20 : 8, 6, 1, 0.55);
+          Rc('#5fb4e8', 0, h - 3, 32, 3); Rc('#f2fdff', 0, 0, 32, 3);
+        } else if (kind === 'candy') {
+          Rc('#ff7fb0', 0, 0, 32, h);
+          for (let x0 = -16; x0 <= 48; x0 += 16) {
+            Tr('#ffd3e6', x0, 0, x0 + 6, 0, x0 + 6 - h * 0.6, h); Tr('#ffd3e6', x0, 0, x0 + 6 - h * 0.6, h, x0 - h * 0.6, h);
+          }
+          Rc('#d9548a', 0, h - 3, 32, 3); Rc('#ffffff', 0, 0, 32, 5);
+          Ci('#fff', 7, 5, 4); Ci('#fff', 19, 6, 4); Ci('#fff', 29, 5, 3);
+          Rc('#3fd8f0', 4, 2, 3, 1); Rc('#ffd23f', 14, 2, 3, 1); Rc('#ff5252', 24, 2, 3, 1);
+        } else if (kind === 'crystal') {
+          Rc('#6a3fd0', 0, 0, 32, h); Tr('#8d63f0', 0, h, 10, 3, 20, h); Tr('#4a2a9a', 14, h, 24, 3, 32, h);
+          Rc('#3a1f7a', 0, h - 3, 32, 3); Rc('#a56bff', 0, 0, 32, 4); Rc('#d9a8ff', 0, 0, 32, 2);
+          Rc('#ffffff', 8, 7, 2, 2); Rc('#ffffff', 24, 9, 2, 2); if (big) Rc('#ffffff', 14, 24, 2, 2);
+        } else {   // grass
+          Rc('#8662e8', 0, 0, 32, h); Rc('#5e3fc0', 0, h - 3, 32, 3);
+          if (big) { Rc('#a688f5', 6, 14, 4, 4); Rc('#a688f5', 21, 20, 4, 4); Rc('#a688f5', 13, 31, 3, 3); }
+          else { Rc('#a688f5', 7, 10, 3, 2); Rc('#a688f5', 22, 9, 3, 2); }
+          Rc('#3fae4d', 0, 0, 32, 6);
+          for (let k = 0; k < 4; k++) Tr('#3fae4d', k * 8, 5, k * 8 + 8, 5, k * 8 + 4, 10);
+          Rc('#6be06a', 0, 0, 32, 3);
+        }
+        tileCache[key] = c;
+        return c;
+      }
+      function pattern(kind, h) {
+        const key = kind + h;
+        if (!patCache[key]) patCache[key] = g.createPattern(tileCanvas(kind, h), 'repeat');
+        return patCache[key];
+      }
+      const kindOf = (s) => (s > 0 && STYLES[s] ? STYLES[s] : LOOK_KIND[world] || 'grass');
+      const BODY = { grass: '#8662e8', snow: '#9aa6f5', sand: '#f2a65a', metal: '#3b4468', stone: '#7a8091', wood: '#9a6236', ice: '#8fd8f8', candy: '#ff7fb0', crystal: '#6a3fd0' };
+
       // ---------- saving in the browser ----------
       function save() {
         try {
-          localStorage.setItem('tagEditor2', JSON.stringify({ name: $('name').value, plats, slopes, pads, portals }));
+          localStorage.setItem('tagEditor2', JSON.stringify({ name: $('name').value, plats, slopes, pads, portals, world, free, snapOn, thick }));
         } catch (e) {}
+        refresh();
       }
       try {
         const s = JSON.parse(localStorage.getItem('tagEditor2') || 'null');
         if (s && Array.isArray(s.plats) && s.plats.length) {
-          plats = s.plats;
+          plats = s.plats.map((q) => Object.assign({ s: 0 }, q));
           slopes = Array.isArray(s.slopes) ? s.slopes : [];
           pads = Array.isArray(s.pads) ? s.pads : [];
           portals = Array.isArray(s.portals) ? s.portals : [];
           $('name').value = s.name || 'My Map';
+          if (LOOK_KIND[s.world]) world = s.world;
+          free = !!s.free; snapOn = s.snapOn !== false; thick = s.thick || 16;
         }
       } catch (e) {}
+      $('world').value = world; $('freeMode').checked = free; $('snapOn').checked = snapOn; $('thick').value = thick;
+      $('thickWrap').classList.toggle('hidden', !free);
+
+      // ---------- options ----------
+      $('world').addEventListener('change', () => { world = $('world').value; paintStyleButtons(); save(); draw(); });
+      $('freeMode').addEventListener('change', () => {
+        free = $('freeMode').checked;
+        $('thickWrap').classList.toggle('hidden', !free);
+        if (!free) { thick = 16; $('thick').value = 16; }
+        $('msg').textContent = free ? 'Free mode is ON: no limits. (Sending to a lobby allows up to 300 platforms, 100 slopes, 60 pads, 16 portal pairs.)' : 'Free mode is off.';
+        save(); draw();
+      });
+      $('snapOn').addEventListener('change', () => { snapOn = $('snapOn').checked; save(); });
+      $('assistOn').addEventListener('change', () => { $('assistBox').classList.toggle('hidden', !$('assistOn').checked); draw(); });
+      $('thick').addEventListener('input', () => {
+        thick = clamp(Number($('thick').value) || 16, 4, 300);
+        if (sel && sel.t === 'p') {
+          const q = plats[sel.i];
+          const top = q.y - q.h / 2;
+          q.h = thick; q.y = top + thick / 2;
+          save(); draw();
+        }
+      });
 
       // ---------- block type buttons ----------
       const HINTS = {
-        plat: 'PLATFORM: drag on empty space to draw one. Drag a platform to move it, or drag a yellow end to resize it.',
-        slope: 'SLOPE: drag from one end to the other (at least 20 wide, not too steep). Drag it to move it, or drag a yellow dot to change an end. You can walk up and down slopes, but not jump up through them from below.',
+        plat: 'PLATFORM: drag on empty space to draw one. Drag a platform to move it, or drag a yellow end to resize it. Pick a texture above (it also changes the selected platform).',
+        slope: 'SLOPE: drag from one end to the other. Drag it to move it, or drag a yellow dot to change an end. You can walk up and down slopes, but not jump up through them or walk under a low one.',
         pad: 'JUMP PAD: click on top of a platform to put one there. Drag a pad to move it. Keep about 340 of free space above it.',
-        portal: 'PORTAL PAIR: click on top of a platform for the first portal, then click another spot for its partner (up to 4 pairs). Drag a portal to move it. Esc cancels.',
+        portal: 'PORTAL PAIR: click on top of a platform for the first portal, then click another spot for its partner. Drag a portal to move it. Esc cancels.',
       };
       function setTool(t) {
         tool = t; sel = null; mode = null; pending = null;
         document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
-        $('toolHint').textContent = HINTS[t];
+        $('toolHint').textContent = HINTS[t] + (free ? ' (Free mode: no limits.)' : '');
+        $('styleRow').classList.toggle('hidden', t !== 'plat');
         $('msg').textContent = '';
         draw();
       }
       document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => { setTool(b.dataset.tool); b.blur(); }));
+
+      // texture buttons
+      STYLES.forEach((st, i) => {
+        const b = document.createElement('button');
+        b.className = 'sty'; b.dataset.style = i;
+        const c = document.createElement('canvas'); c.width = 44; c.height = 22;
+        b.appendChild(c); b.appendChild(document.createTextNode(STYLE_NAMES[i] || st));
+        b.addEventListener('click', () => {
+          curStyle = i;
+          if (sel && sel.t === 'p') { plats[sel.i].s = i; save(); }
+          markStyles(); draw(); b.blur();
+        });
+        $('styleRow').appendChild(b);
+      });
+      function paintStyleButtons() {
+        document.querySelectorAll('button.sty').forEach((b) => {
+          const i = Number(b.dataset.style), c = b.firstChild, x = c.getContext('2d');
+          x.clearRect(0, 0, 44, 22);
+          x.imageSmoothingEnabled = false;
+          const tc = tileCanvas(kindOf(i), 16);
+          x.drawImage(tc, 0, 0, 32, 16, 0, 3, 44, 16);
+        });
+      }
+      function markStyles() {
+        document.querySelectorAll('button.sty').forEach((b) => b.classList.toggle('on', Number(b.dataset.style) === curStyle));
+      }
 
       // ---------- "Start from" list ----------
       const sf = $('startFrom');
@@ -151,10 +333,12 @@
         if (v === -1) { plats = GROUND(); slopes = []; pads = []; portals = []; }
         else if (v >= 0) {
           const m = GAME_DATA.maps[v];
-          plats = m.platforms.map(([x, y, w, h]) => ({ x, y, w, h }));
+          plats = m.platforms.map(([x, y, w, h, s]) => ({ x, y, w, h, s: s || 0 }));
           slopes = (m.slopes || []).map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
           pads = (m.pads || []).map(([x, y]) => ({ x, y }));
           portals = (m.portals || []).map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
+          world = LOOK_KIND[m.world] ? m.world : 'meadow';
+          $('world').value = world; paintStyleButtons();
         }
         sf.value = '-2';
         sel = null; pending = null; save(); draw();
@@ -192,7 +376,7 @@
       function hitPad(p) {
         for (let i = pads.length - 1; i >= 0; i--) {
           const d = pads[i];
-          if (Math.abs(p.x - d.x) <= 30 && p.y >= d.y - 30 && p.y <= d.y + 12) return i;
+          if (Math.abs(p.x - d.x) <= 30 && p.y >= d.y - 34 && p.y <= d.y + 12) return i;
         }
         return -1;
       }
@@ -201,18 +385,19 @@
           const pr = portals[i];
           for (const k of [1, 2]) {
             const ex = pr['x' + k], ey = pr['y' + k];
-            if (Math.abs(p.x - ex) <= 28 && p.y >= ey - 84 && p.y <= ey + 12) return { i, k };
+            if (Math.abs(p.x - ex) <= 30 && p.y >= ey - 96 && p.y <= ey + 12) return { i, k };
           }
         }
         return null;
       }
-      // The platform surface near the mouse (for pads and portals, which stand on a platform)
+      // The platform surface near the mouse (pads and portals stand on a platform).
+      // In free mode they may also go anywhere.
       function topAt(p) {
         let best = null, bd = 1e9;
         for (const q of plats) {
           const top = q.y - q.h / 2;
           if (p.x < q.x - q.w / 2 - 10 || p.x > q.x + q.w / 2 + 10) continue;
-          if (p.y < top - 90 || p.y > top + 24) continue;
+          if (p.y < top - 100 || p.y > top + 24) continue;
           const d = Math.abs(p.y - top);
           if (d < bd) {
             bd = d;
@@ -220,6 +405,7 @@
             best = { x: lo > hi ? q.x : clamp(snap(p.x), lo, hi), y: top };
           }
         }
+        if (!best && free) best = { x: clamp(snap(p.x), 0, W), y: clamp(snap(p.y), 0, H) };
         return best;
       }
 
@@ -235,6 +421,8 @@
           const i = hitPlat(p);
           if (i >= 0) {
             sel = { t: 'p', i }; mode = 'move';
+            curStyle = plats[i].s || 0; markStyles();
+            $('thick').value = plats[i].h;
             drag = { dx: p.x - plats[i].x, dy: p.y - plats[i].y };
           } else {
             sel = null; mode = 'new';
@@ -254,8 +442,8 @@
           if (i >= 0) { sel = { t: 'd', i }; mode = 'padmove'; }
           else {
             const t = topAt(p);
-            if (!t) $('msg').textContent = 'Click on top of a platform to put a jump pad there.';
-            else if (pads.length >= MAX_PADS) $('msg').textContent = 'You can have up to ' + MAX_PADS + ' jump pads.';
+            if (!t) $('msg').textContent = 'Click on top of a platform to put a jump pad there (or turn on Free mode).';
+            else if (!free && pads.length >= 10) $('msg').textContent = 'You can have up to 10 jump pads (Free mode has no limit).';
             else { pads.push({ x: t.x, y: t.y }); sel = { t: 'd', i: pads.length - 1 }; mode = 'padmove'; }
           }
         } else if (tool === 'portal') {
@@ -263,7 +451,7 @@
           if (h) { sel = { t: 'o', i: h.i, k: h.k }; mode = 'pmove'; }
           else {
             const t = topAt(p);
-            if (!t) $('msg').textContent = 'Click on top of a platform to put a portal there.';
+            if (!t) $('msg').textContent = 'Click on top of a platform to put a portal there (or turn on Free mode).';
             else if (pending) {
               if (dist(t, pending.x, pending.y) < 40) $('msg').textContent = 'Put the partner portal somewhere else.';
               else {
@@ -271,7 +459,7 @@
                 pending = null; sel = { t: 'o', i: portals.length - 1, k: 2 };
                 save();
               }
-            } else if (portals.length >= MAX_PORTALS) $('msg').textContent = 'You can have up to ' + MAX_PORTALS + ' portal pairs.';
+            } else if (!free && portals.length >= 4) $('msg').textContent = 'You can have up to 4 portal pairs (Free mode has no limit).';
             else pending = { x: t.x, y: t.y };
           }
         }
@@ -296,22 +484,22 @@
           q.y = clamp(snap(p.y - drag.dy), 0, H);
         } else if (mode === 'L') {
           const q = plats[sel.i];
-          const R = q.x + q.w / 2;
-          const left = Math.max(0, Math.min(snap(p.x), R - MIN_W));
-          q.w = R - left; q.x = (left + R) / 2;
+          const Rr = q.x + q.w / 2;
+          const left = Math.max(0, Math.min(snap(p.x), Rr - minW()));
+          q.w = Rr - left; q.x = (left + Rr) / 2;
         } else if (mode === 'R') {
           const q = plats[sel.i];
           const L = q.x - q.w / 2;
-          const right = Math.min(W, Math.max(snap(p.x), L + MIN_W));
+          const right = Math.min(W, Math.max(snap(p.x), L + minW()));
           q.w = right - L; q.x = (L + right) / 2;
         } else if (mode === 'new') {
           drag.cx = clamp(snap(p.x), 0, W);
         } else if (mode === 's1') {
           const s = slopes[sel.i];
-          s.x1 = clamp(snap(p.x), 0, s.x2 - MIN_W); s.y1 = clamp(snap(p.y), 0, H);
+          s.x1 = clamp(snap(p.x), 0, s.x2 - minW()); s.y1 = clamp(snap(p.y), 0, H);
         } else if (mode === 's2') {
           const s = slopes[sel.i];
-          s.x2 = clamp(snap(p.x), s.x1 + MIN_W, W); s.y2 = clamp(snap(p.y), 0, H);
+          s.x2 = clamp(snap(p.x), s.x1 + minW(), W); s.y2 = clamp(snap(p.y), 0, H);
         } else if (mode === 'smove') {
           const o = drag.o, s = slopes[sel.i];
           const dx = clamp(snap(p.x - drag.px), -o.x1, W - o.x2);
@@ -333,18 +521,19 @@
         if (!mode) return;
         if (mode === 'new') {
           const a = Math.min(drag.sx, drag.cx), b = Math.max(drag.sx, drag.cx);
-          if (b - a >= MIN_W && plats.length < 40) {
-            plats.push({ x: (a + b) / 2, y: clamp(drag.sy, 0, H), w: b - a, h: 16 });
+          if (b - a >= minW() && (free || plats.length < 40)) {
+            const h = free ? thick : 16;
+            plats.push({ x: (a + b) / 2, y: clamp(drag.sy, 0, H), w: b - a, h, s: curStyle });
             sel = { t: 'p', i: plats.length - 1 };
-          }
+          } else if (b - a >= minW()) $('msg').textContent = 'You can have up to 40 platforms (Free mode has no limit).';
         } else if (mode === 'snew') {
           let ax = drag.sx, ay = drag.sy, bx = drag.cx, by = drag.cy;
           if (ax > bx) { [ax, bx] = [bx, ax]; [ay, by] = [by, ay]; }
           const moved = Math.hypot(bx - ax, by - ay);
           if (moved >= 10) {
-            if (bx - ax < MIN_W || Math.abs(by - ay) < 10) $('msg').textContent = 'Drag at least 20 across and 10 up or down to make a slope.';
-            else if (Math.abs(by - ay) > (bx - ax) * 1.2) $('msg').textContent = 'That slope is too steep. Make it longer sideways.';
-            else if (slopes.length >= MAX_SLOPES) $('msg').textContent = 'You can have up to ' + MAX_SLOPES + ' slopes.';
+            if (bx - ax < minW() || (!free && Math.abs(by - ay) < 10)) $('msg').textContent = 'Drag at least 20 across and 10 up or down to make a slope.';
+            else if (!free && Math.abs(by - ay) > (bx - ax) * 1.2) $('msg').textContent = 'That slope is too steep. Make it longer sideways.';
+            else if (!free && slopes.length >= 20) $('msg').textContent = 'You can have up to 20 slopes (Free mode has no limit).';
             else { slopes.push({ x1: ax, y1: ay, x2: bx, y2: by }); sel = { t: 's', i: slopes.length - 1 }; }
           }
         }
@@ -366,6 +555,215 @@
       $('clearBtn').addEventListener('click', () => { plats = []; slopes = []; pads = []; portals = []; pending = null; sel = null; save(); draw(); });
       $('name').addEventListener('input', save);
 
+      // ---------- ASSISTANT: finds things that overlap or may not work ----------
+      function analyze() {
+        const out = [];
+        const add = (lv, msg, refs) => out.push({ lv, msg, refs: refs || [] });
+        const T = (q) => q.y - q.h / 2, B = (q) => q.y + q.h / 2, Lf = (q) => q.x - q.w / 2, Rt = (q) => q.x + q.w / 2;
+        const nm = (i) => 'Platform #' + (i + 1);
+        const P = (i) => ({ t: 'p', i });
+        const n = plats.length;
+
+        if (!n) add('bad', 'There are no platforms yet. Players would stand on the very bottom of the screen.');
+        if (!free) {
+          if (n > 40) add('bad', 'Too many platforms (' + n + '). The limit is 40. Turn on Free mode to go beyond it.');
+          if (slopes.length > 20) add('bad', 'Too many slopes (' + slopes.length + '). The limit is 20.');
+          if (pads.length > 10) add('bad', 'Too many jump pads (' + pads.length + '). The limit is 10.');
+          if (portals.length > 4) add('bad', 'Too many portal pairs (' + portals.length + '). The limit is 4.');
+          plats.forEach((q, i) => {
+            if (q.h < 10 || q.h > 40) add('bad', nm(i) + ' has a thickness of ' + q.h + '. Without Free mode it must be between 10 and 40.', [P(i)]);
+            if (q.w < 20) add('bad', nm(i) + ' is too narrow (under 20).', [P(i)]);
+          });
+        }
+
+        // platforms overlapping
+        let ov = 0;
+        for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+          const a = plats[i], b = plats[j];
+          if (Lf(a) < Rt(b) - 1 && Lf(b) < Rt(a) - 1 && T(a) < B(b) - 1 && T(b) < B(a) - 1) {
+            ov++;
+            if (ov <= 5) add('warn', nm(i) + ' and ' + nm(j) + ' overlap each other.', [P(i), P(j)]);
+          }
+        }
+        if (ov > 5) add('warn', (ov - 5) + ' more platform overlaps are not listed.');
+
+        // not enough room to pass between platforms
+        let tight = 0;
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          if (i === j) continue;
+          const a = plats[i], b = plats[j];   // a is above b
+          const ox = Math.min(Rt(a), Rt(b)) - Math.max(Lf(a), Lf(b));
+          const gap = T(b) - B(a);
+          if (ox > 12 && gap > 0 && gap < 46) {
+            tight++;
+            if (tight <= 4) add('warn', nm(i) + ' is only ' + Math.round(gap) + ' above ' + nm(j) + '. A player is 34 tall, so there is hardly room to stand between them.', [P(i), P(j)]);
+          }
+        }
+
+        // spawn line
+        const spawnBlock = [];
+        plats.forEach((q, i) => { if (T(q) < SPAWN_Y + 18 && B(q) > SPAWN_Y - 18 && Rt(q) > 100 && Lf(q) < W - 100) spawnBlock.push(P(i)); });
+        if (spawnBlock.length) add('bad', 'A platform sits on the dashed spawn line. Players could start inside it.', spawnBlock.slice(0, 6));
+
+        plats.forEach((q, i) => {
+          if (Lf(q) < -1 || Rt(q) > W + 1) add('info', nm(i) + ' sticks out of the level sides.', [P(i)]);
+        });
+
+        // slopes
+        slopes.forEach((s, i) => {
+          const S = { t: 's', i }, nmS = 'Slope #' + (i + 1);
+          const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+          if (!free && Math.abs(dy) > dx * 1.2) add('bad', nmS + ' is too steep to walk (limit is about 50 degrees).', [S]);
+          if (dx < minW()) add('bad', nmS + ' is too short.', [S]);
+          // goes through a platform?
+          const through = new Set();
+          const len = Math.hypot(dx, dy);
+          for (let d = 12; d < len - 12; d += 6) {
+            const px = s.x1 + dx * d / len, py = s.y1 + dy * d / len;
+            plats.forEach((q, qi) => { if (px > Lf(q) + 3 && px < Rt(q) - 3 && py > T(q) + 4 && py < B(q) - 2) through.add(qi); });
+          }
+          through.forEach((qi) => add('warn', nmS + ' goes through ' + nm(qi) + '.', [S, P(qi)]));
+          // connected?
+          const touch = (ex, ey) => plats.some((q) => Math.abs(T(q) - ey) <= 4 && ex >= Lf(q) - 6 && ex <= Rt(q) + 6);
+          const t1 = touch(s.x1, s.y1), t2 = touch(s.x2, s.y2);
+          if (!t1 && !t2) add('warn', nmS + ' is floating: neither end touches a platform. Players can only reach it by jumping.', [S]);
+          else if (!t1 || !t2) add('info', nmS + ' has one end in the air. That is fine for a ramp that ends in a jump.', [S]);
+          // crossing another slope
+          for (let j = i + 1; j < slopes.length; j++) {
+            const o = slopes[j];
+            const ccw = (ax, ay, bx, by, cx, cy) => (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
+            if (ccw(s.x1, s.y1, o.x1, o.y1, o.x2, o.y2) !== ccw(s.x2, s.y2, o.x1, o.y1, o.x2, o.y2) &&
+                ccw(s.x1, s.y1, s.x2, s.y2, o.x1, o.y1) !== ccw(s.x1, s.y1, s.x2, s.y2, o.x2, o.y2)) {
+              add('warn', nmS + ' crosses Slope #' + (j + 1) + '.', [S, { t: 's', i: j }]);
+            }
+          }
+        });
+
+        // ceiling above a point (platforms and slopes), measured from y upward
+        const roomAbove = (x, y, half) => {
+          let r = 1e9;
+          plats.forEach((q) => { if (B(q) <= y - 1 && Rt(q) > x - half && Lf(q) < x + half) r = Math.min(r, y - B(q)); });
+          slopes.forEach((s) => {
+            const vt = 16 * Math.hypot(s.x2 - s.x1, s.y2 - s.y1) / (s.x2 - s.x1);
+            for (let sx = s.x1; sx <= s.x2; sx += 8) {
+              if (Math.abs(sx - x) > half) continue;
+              const sy = s.y1 + (s.y2 - s.y1) * (sx - s.x1) / (s.x2 - s.x1) + vt;
+              if (sy <= y - 1) r = Math.min(r, y - sy);
+            }
+          });
+          return r;
+        };
+        const platAt = (x, y) => plats.findIndex((q) => Math.abs(T(q) - y) <= 4 && x >= Lf(q) - 2 && x <= Rt(q) + 2);
+
+        // jump pads
+        pads.forEach((d, i) => {
+          const D = { t: 'd', i }, nmD = 'Jump pad #' + (i + 1);
+          if (platAt(d.x, d.y) < 0) add(free ? 'info' : 'bad', nmD + ' is not standing on a platform (it floats in the air).', [D]);
+          const room = roomAbove(d.x, d.y, 30);
+          if (room < 340) add('warn', nmD + ' has something only ' + Math.round(room) + ' above it, so the bounce (about 340 high) gets cut short.', [D]);
+          pads.forEach((o, j) => { if (j > i && Math.abs(o.x - d.x) < 60 && Math.abs(o.y - d.y) < 30) add('warn', nmD + ' overlaps jump pad #' + (j + 1) + '.', [D, { t: 'd', i: j }]); });
+        });
+
+        // portals
+        const ends = [];
+        portals.forEach((pr, i) => { ends.push({ x: pr.x1, y: pr.y1, i, k: 1 }); ends.push({ x: pr.x2, y: pr.y2, i, k: 2 }); });
+        ends.forEach((e, a) => {
+          const O = { t: 'o', i: e.i, k: e.k }, nmO = 'Portal pair #' + (e.i + 1);
+          if (platAt(e.x, e.y) < 0) add(free ? 'info' : 'bad', nmO + ' has an end that is not standing on a platform.', [O]);
+          const room = roomAbove(e.x, e.y, 24);
+          if (room < 100) add('warn', nmO + ' has an end with only ' + Math.round(room) + ' of space above it (the portal is about 96 tall).', [O]);
+          if (slopes.some((s) => [[s.x1, s.y1], [s.x2, s.y2]].some(([ex, ey]) => Math.abs(ex - e.x) < 45 && Math.abs(ey - e.y) < 8))) add('warn', nmO + ' has an end right next to a slope end, so you may walk into it by accident.', [O]);
+          pads.forEach((d, j) => { if (Math.abs(d.x - e.x) < 55 && Math.abs(d.y - e.y) < 30) add('warn', nmO + ' overlaps jump pad #' + (j + 1) + '.', [O, { t: 'd', i: j }]); });
+          ends.forEach((o, b) => { if (b > a && o.i !== e.i && Math.abs(o.x - e.x) < 50 && Math.abs(o.y - e.y) < 30) add('warn', nmO + ' overlaps portal pair #' + (o.i + 1) + '.', [O, { t: 'o', i: o.i, k: o.k }]); });
+        });
+        if (pending) add('info', 'A portal is waiting for its partner: click another spot to finish the pair (Esc cancels).');
+
+        // can everything be reached? (rough guess: jump up ~130, pad ~290, slopes, portals)
+        if (n && n <= 300) {
+          const nodes = plats.map((q, i) => ({ L: Lf(q), R: Rt(q), top: T(q), plat: i }));
+          const floor = nodes.length; nodes.push({ L: 0, R: W, top: H, plat: -1 });
+          const adj = [];
+          const link = (a, b) => { (adj[a] = adj[a] || []).push(b); (adj[b] = adj[b] || []).push(a); };
+          const virt = (x, y) => {
+            const idx = nodes.length; nodes.push({ L: x, R: x, top: y, plat: -1 });
+            nodes.forEach((o, k) => { if (k < idx && o.plat >= 0 && Math.abs(o.top - y) <= 4 && x >= o.L - 6 && x <= o.R + 6) link(idx, k); });
+            return idx;
+          };
+          slopes.forEach((s) => {
+            const pts = [0, 0.25, 0.5, 0.75, 1].map((f) => virt(s.x1 + (s.x2 - s.x1) * f, s.y1 + (s.y2 - s.y1) * f));
+            for (let k = 0; k + 1 < pts.length; k++) link(pts[k], pts[k + 1]);
+          });
+          portals.forEach((pr) => link(virt(pr.x1, pr.y1), virt(pr.x2, pr.y2)));
+          const padNode = pads.map((d) => ({ n: virt(d.x, d.y), x: d.x, y: d.y }));
+          const jump = (a, b) => {
+            const A = nodes[a], Bn = nodes[b];
+            const rise = A.top - Bn.top;
+            const gap = Math.max(0, Math.max(A.L, Bn.L) - Math.min(A.R, Bn.R));
+            if (rise > 130) return false;
+            return gap <= (rise >= 0 ? 300 - rise * 1.2 : 300 + Math.min(150, -rise * 0.3));
+          };
+          const seen = new Array(nodes.length).fill(false);
+          const queue = [floor]; seen[floor] = true;
+          while (queue.length) {
+            const a = queue.shift();
+            const nexts = (adj[a] || []).slice();
+            for (let b = 0; b < nodes.length; b++) if (!seen[b] && jump(a, b)) nexts.push(b);
+            padNode.forEach((pn) => {
+              if (pn.n !== a) return;
+              nodes.forEach((Bn, b) => {
+                const gap = Math.max(0, Math.max(Bn.L - pn.x, pn.x - Bn.R));
+                if (Bn.top >= pn.y - 290 && gap <= 300) nexts.push(b);
+              });
+            });
+            nexts.forEach((b) => { if (!seen[b]) { seen[b] = true; queue.push(b); } });
+          }
+          let lost = 0;
+          plats.forEach((q, i) => {
+            if (!seen[i] && Rt(q) - Lf(q) >= 20) {
+              lost++;
+              if (lost <= 6) add('warn', nm(i) + ' may be unreachable: it needs a jump higher than about 130, or is too far from anything below it. Try a closer platform, a slope, a jump pad or a portal.', [P(i)]);
+            }
+          });
+          if (lost > 6) add('warn', (lost - 6) + ' more platforms may be unreachable.');
+        }
+
+        if (!out.length) add('ok', 'Everything looks fine. No overlaps or problems found.');
+        return out;
+      }
+
+      const ICON = { bad: '\u26D4 ', warn: '\u26A0\uFE0F ', info: '\u2139\uFE0F ', ok: '\u2705 ' };
+      function refresh() {
+        issues = analyze();
+        flags = {};
+        const rank = { info: 1, warn: 2, bad: 3 };
+        issues.forEach((it) => it.refs.forEach((r) => {
+          const key = r.t + r.i + (r.t === 'o' ? '_' + r.k : '');
+          if (!flags[key] || rank[it.lv] > rank[flags[key]]) flags[key] = it.lv;
+        }));
+        const nbad = issues.filter((i) => i.lv === 'bad').length, nwarn = issues.filter((i) => i.lv === 'warn').length;
+        $('assist').innerHTML = (nbad || nwarn ? '<div class="help" style="margin-bottom:4px">' + nbad + ' problem(s), ' + nwarn + ' warning(s). Click one to jump to it.</div>' : '') +
+          issues.map((it, idx) => '<div class="iss ' + it.lv + '" data-i="' + idx + '">' + ICON[it.lv] + it.msg + '</div>').join('');
+      }
+      $('assist').addEventListener('click', (e) => {
+        const el = e.target.closest('.iss');
+        if (!el) return;
+        const it = issues[Number(el.dataset.i)];
+        if (!it || !it.refs.length || test) return;
+        const r = it.refs[0];
+        const toolFor = { p: 'plat', s: 'slope', d: 'pad', o: 'portal' };
+        setTool(toolFor[r.t]);
+        sel = r.t === 'o' ? { t: 'o', i: r.i, k: r.k || 1 } : { t: r.t, i: r.i };
+        if (r.t === 'p') { curStyle = plats[r.i].s || 0; markStyles(); }
+        draw();
+        cv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+      const FLAGCOL = { bad: '#ff4d4d', warn: '#ffa22e', info: '#6cc4ff' };
+      function flagBox(key, x, y, w, h) {
+        if (!$('assistOn').checked || test || !flags[key]) return;
+        g.save(); g.strokeStyle = FLAGCOL[flags[key]]; g.lineWidth = 3; g.setLineDash([8, 5]);
+        g.strokeRect(x - 4, y - 4, w + 8, h + 8); g.restore();
+      }
+
       // ---------- test run (same rules as the real game) ----------
       const KEYMAP = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ' ': 'up' };
       let lastT = 0;
@@ -377,6 +775,20 @@
           out.push({ x: pr.x1, y: pr.y1, to: b + 1 }, { x: pr.x2, y: pr.y2, to: b });
         });
         return out;
+      }
+      function underSlope(x, y) {
+        const bottom = y + 17, top = bottom - 34;
+        for (const s of slopes) {
+          if (x < s.x1 || x > s.x2) continue;
+          const surf = s.y1 + (s.y2 - s.y1) * (x - s.x1) / (s.x2 - s.x1);
+          if (bottom <= surf + 8) continue;
+          const vt = 16 * Math.hypot(s.x2 - s.x1, s.y2 - s.y1) / (s.x2 - s.x1);
+          for (const sx of [x - 12, x, x + 12]) {
+            if (sx < s.x1 || sx > s.x2) continue;
+            if (top < s.y1 + (s.y2 - s.y1) * (sx - s.x1) / (s.x2 - s.x1) + vt) return true;
+          }
+        }
+        return false;
       }
 
       function startTest() {
@@ -399,7 +811,7 @@
         const t = test, hw = 16, hh = 17;
         t.sl = Math.max(0, t.sl - dt);
         t.noSnap = Math.max(0, t.noSnap - dt);
-        const prevTop = t.y - hh, prevBottom = t.y + hh;
+        const prevTop = t.y - hh, prevBottom = t.y + hh, prevX = t.x, prevY = t.y;
 
         t.vx = keys.left ? -RUN : keys.right ? RUN : 0;
         if (t.vx) t.face = t.vx > 0 ? 1 : -1;
@@ -417,6 +829,8 @@
           }
         }
         t.x = clamp(t.x, hw, W - hw);
+        // slopes are solid from underneath: you cannot walk into a space that is too low
+        if (slopes.length && !t.onSl && t.x !== prevX && underSlope(t.x, t.y) && !underSlope(prevX, prevY)) t.x = prevX;
 
         t.y += t.vy * dt;
         t.ground = false;
@@ -429,7 +843,7 @@
         if (t.y > H - hh) { t.y = H - hh; t.vy = 0; t.ground = true; }
         if (t.y < hh) { t.y = hh; if (t.vy < 0) t.vy = 0; }
 
-        // slopes: stand on them like a floor
+        // slopes: stand on them like a floor (only if you came from above or already walk on them)
         let onSl = false, tiltTo = 0;
         if (t.vy >= 0 && t.noSnap <= 0) {
           const feet = t.y + hh;
@@ -437,7 +851,7 @@
           for (const s of slopes) {
             if (t.x < s.x1 || t.x > s.x2) continue;
             const y = s.y1 + (s.y2 - s.y1) * (t.x - s.x1) / (s.x2 - s.x1);
-            if (feet >= y - (t.onSl ? 12 : 3) && feet <= y + 14 + t.vy / 30 && (best === null || y < best.y)) {
+            if (feet >= y - (t.onSl ? 12 : 3) && feet <= y + 14 + t.vy / 30 && (t.onSl || prevBottom <= y + 6) && (best === null || y < best.y)) {
               best = { y, a: Math.atan2(s.y2 - s.y1, s.x2 - s.x1) };
             }
           }
@@ -474,7 +888,7 @@
         const ends = portalEnds();
         if (ends.length) {
           let zone = -1;
-          ends.forEach((e, i) => { if (zone < 0 && Math.abs(t.x - e.x) < 20 && Math.abs(t.y - (e.y - 40)) < 44) zone = i; });
+          ends.forEach((e, i) => { if (zone < 0 && Math.abs(t.x - e.x) < 22 && Math.abs(t.y - (e.y - 48)) < 50) zone = i; });
           if (zone < 0) t.armed = true;
           else if (t.armed) { const to = ends[ends[zone].to]; t.x = to.x; t.y = to.y - hh - 1; t.vy = 0; t.armed = false; }
         }
@@ -502,31 +916,57 @@
       window.addEventListener('keyup', (e) => { if (KEYMAP[e.key]) keys[KEYMAP[e.key]] = false; });
 
       // ---------- drawing ----------
-      function portalEndShape(x, y, col, selected, ghost) {
+      function rr(x, y, w, h, r) {
+        g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+        g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+      }
+      // jump pad (same picture as the game; sx, sy = squash)
+      function drawPad(x, y, sx, sy) {
         g.save();
-        g.beginPath(); g.ellipse(x, y - 40, 22, 38, 0, 0, Math.PI * 2);
-        g.globalAlpha = ghost ? 0.2 : 0.35; g.fillStyle = col; g.fill();
-        g.globalAlpha = ghost ? 0.6 : 1; g.strokeStyle = col; g.lineWidth = 4;
+        g.translate(x, y); g.scale(0.8 * sx, 0.8 * sy); g.translate(-30, -32);
+        g.fillStyle = '#1d2340'; rr(4, 23, 52, 9, 3); g.fill();
+        g.fillStyle = '#4a557f'; g.fillRect(8, 24, 44, 2);
+        g.fillStyle = '#9aa6d8'; g.beginPath(); g.arc(10, 28, 2, 0, 7); g.arc(50, 28, 2, 0, 7); g.fill();
+        g.lineCap = 'round';
+        g.strokeStyle = '#7d89b8'; g.lineWidth = 5; g.beginPath(); g.moveTo(14, 22); g.lineTo(46, 17); g.lineTo(14, 12); g.lineTo(46, 8); g.stroke();
+        g.strokeStyle = '#e3e8ff'; g.lineWidth = 2; g.beginPath(); g.moveTo(14, 21); g.lineTo(46, 16); g.lineTo(14, 11); g.lineTo(46, 7); g.stroke();
+        g.fillStyle = '#c23a68'; rr(2, 2, 56, 9, 4); g.fill();
+        g.fillStyle = '#ff5a8a'; rr(2, 0, 56, 8, 4); g.fill();
+        g.fillStyle = '#ffa0bc'; rr(7, 1, 46, 2, 1); g.fill();
+        g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(21, 6); g.lineTo(30, 2); g.lineTo(39, 6); g.stroke();
+        g.restore();
+      }
+      // portal (swirl inside an oval)
+      function drawPortal(x, y, col, ghost) {
+        const cy = y - 48;
+        g.save();
+        g.globalAlpha = ghost ? 0.5 : 1;
+        const gl = g.createRadialGradient(x, cy, 6, x, cy, 70);
+        gl.addColorStop(0, col + 'aa'); gl.addColorStop(1, col + '00');
+        g.fillStyle = gl; g.beginPath(); g.ellipse(x, cy, 52, 72, 0, 0, 7); g.fill();
+        g.fillStyle = 'rgba(0,0,0,0.5)'; g.beginPath(); g.ellipse(x, cy, 29, 46, 0, 0, 7); g.fill();
+        for (let a = 0; a < 3; a++) for (let s = 0; s < 28; s++) {
+          const tt = s / 28, ang = a * Math.PI * 2 / 3 + tt * 3.4, r = 0.1 + 0.9 * tt;
+          g.globalAlpha = (ghost ? 0.5 : 1) * (0.2 + 0.8 * tt);
+          g.fillStyle = col; g.beginPath(); g.arc(x + Math.cos(ang) * 27 * r, cy + Math.sin(ang) * 44 * r, 1 + 2.8 * tt, 0, 7); g.fill();
+        }
+        g.globalAlpha = ghost ? 0.7 : 1; g.strokeStyle = col; g.lineWidth = 4;
         if (ghost) g.setLineDash([8, 6]);
-        g.stroke();
-        g.setLineDash([]);
-        g.globalAlpha = 1;
-        if (selected) { g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.strokeRect(x - 28, y - 84, 56, 88); }
+        g.beginPath(); g.ellipse(x, cy, 27.5, 45, 0, 0, 7); g.stroke();
         g.restore();
       }
 
       function draw() {
+        const sk = SKY[world] || SKY.meadow;
         const sky = g.createLinearGradient(0, 0, 0, H);
-        sky.addColorStop(0, '#2e7fe8'); sky.addColorStop(1, '#bde8ff');
+        sky.addColorStop(0, sk[0]); sky.addColorStop(1, sk[1]);
         g.fillStyle = sky; g.fillRect(0, 0, W, H);
 
-        // grid
         g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 1; g.beginPath();
         for (let x = 0; x <= W; x += 100) { g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); }
         for (let y = 0; y <= H; y += 100) { g.moveTo(0, y + 0.5); g.lineTo(W, y + 0.5); }
         g.stroke();
 
-        // spawn line
         g.setLineDash([10, 8]); g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 3;
         g.beginPath(); g.moveTo(100, SPAWN_Y); g.lineTo(W - 100, SPAWN_Y); g.stroke(); g.setLineDash([]);
 
@@ -535,10 +975,9 @@
           const dx = s.x2 - s.x1, dy = s.y2 - s.y1, len = Math.hypot(dx, dy);
           g.save();
           g.translate(s.x1, s.y1); g.rotate(Math.atan2(dy, dx));
-          g.fillStyle = '#8662e8'; g.fillRect(0, 0, len, 16);
-          g.fillStyle = '#3fae4d'; g.fillRect(0, 0, len, 6);
-          g.fillStyle = '#6be06a'; g.fillRect(0, 0, len, 3);
+          g.fillStyle = pattern(kindOf(0), 16); g.fillRect(0, 0, len, 16);
           g.restore();
+          flagBox('s' + i, Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.abs(dx), Math.abs(dy) + 16);
           if (sel && sel.t === 's' && sel.i === i && !test) {
             g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.beginPath(); g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); g.stroke();
             g.fillStyle = '#ffd23f';
@@ -547,10 +986,15 @@
         });
 
         plats.forEach((q, i) => {
-          const l = q.x - q.w / 2, t = q.y - q.h / 2;
-          g.fillStyle = '#8662e8'; g.fillRect(l, t, q.w, q.h);
-          g.fillStyle = '#3fae4d'; g.fillRect(l, t, q.w, Math.min(6, q.h));
-          g.fillStyle = '#6be06a'; g.fillRect(l, t, q.w, Math.min(3, q.h));
+          const l = q.x - q.w / 2, t = q.y - q.h / 2, kind = kindOf(q.s || 0);
+          if (q.h === 16 || q.h === 40 || q.h < 16) {
+            g.save(); g.translate(l, t); g.fillStyle = pattern(kind, q.h > 24 ? 40 : 16); g.fillRect(0, 0, q.w, q.h); g.restore();
+          } else {
+            g.fillStyle = BODY[kind] || '#8662e8'; g.fillRect(l, t, q.w, q.h);
+            const capH = q.h >= 40 ? 40 : 16;
+            g.save(); g.translate(l, t); g.fillStyle = pattern(kind, capH); g.fillRect(0, 0, q.w, capH); g.restore();
+          }
+          flagBox('p' + i, l, t, q.w, q.h);
           if (sel && sel.t === 'p' && sel.i === i && !test) {
             g.strokeStyle = '#ffd23f'; g.lineWidth = 4; g.strokeRect(l - 2, t - 2, q.w + 4, q.h + 4);
             g.fillStyle = '#ffd23f';
@@ -559,35 +1003,31 @@
           }
         });
 
-        // jump pads
         pads.forEach((d, i) => {
-          const k = d.t ? Math.min(1, (performance.now() - d.t) / 220) : 1;
-          g.save();
-          g.translate(d.x, d.y); g.scale(1.15 - 0.15 * k, 0.45 + 0.55 * k);
-          g.fillStyle = '#2a3050'; g.fillRect(-20, -5, 40, 5);
-          g.strokeStyle = '#cfd6f2'; g.lineWidth = 3; g.beginPath(); g.moveTo(-12, -5); g.lineTo(12, -8); g.lineTo(-12, -11); g.stroke();
-          g.fillStyle = '#ff5a8a'; g.fillRect(-24, -16, 48, 6);
-          g.fillStyle = '#ffa0bc'; g.fillRect(-18, -15, 36, 2);
-          g.restore();
-          if (sel && sel.t === 'd' && sel.i === i && !test) {
-            g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.strokeRect(d.x - 30, d.y - 22, 60, 26);
-          }
+          const s = d.t ? (performance.now() - d.t) / 1000 : 9;
+          const sy = s < 0.7 ? 1 - 0.5 * Math.exp(-7 * s) * Math.cos(s * 24) : 1;
+          drawPad(d.x, d.y, 1 + (1 - sy) * 0.35, sy);
+          flagBox('d' + i, d.x - 24, d.y - 26, 48, 26);
+          if (sel && sel.t === 'd' && sel.i === i && !test) { g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.strokeRect(d.x - 30, d.y - 32, 60, 36); }
         });
 
-        // portals
         portals.forEach((pr, i) => {
           const col = PCOL[i % PCOL.length];
           g.save(); g.setLineDash([6, 8]); g.strokeStyle = col; g.globalAlpha = 0.5; g.lineWidth = 2;
-          g.beginPath(); g.moveTo(pr.x1, pr.y1 - 40); g.lineTo(pr.x2, pr.y2 - 40); g.stroke(); g.restore();
-          portalEndShape(pr.x1, pr.y1, col, sel && sel.t === 'o' && sel.i === i && sel.k === 1 && !test, false);
-          portalEndShape(pr.x2, pr.y2, col, sel && sel.t === 'o' && sel.i === i && sel.k === 2 && !test, false);
+          g.beginPath(); g.moveTo(pr.x1, pr.y1 - 48); g.lineTo(pr.x2, pr.y2 - 48); g.stroke(); g.restore();
+          [1, 2].forEach((k) => {
+            const x = pr['x' + k], y = pr['y' + k];
+            drawPortal(x, y, col, false);
+            flagBox('o' + i + '_' + k, x - 28, y - 94, 56, 94);
+            if (sel && sel.t === 'o' && sel.i === i && sel.k === k && !test) { g.strokeStyle = '#ffd23f'; g.lineWidth = 3; g.strokeRect(x - 32, y - 98, 64, 102); }
+          });
         });
-        if (pending && !test) portalEndShape(pending.x, pending.y, PCOL[portals.length % PCOL.length], false, true);
+        if (pending && !test) drawPortal(pending.x, pending.y, PCOL[portals.length % PCOL.length], true);
 
         if (mode === 'new' && drag) {
           const a = Math.min(drag.sx, drag.cx), b = Math.max(drag.sx, drag.cx);
           g.fillStyle = 'rgba(255,255,255,0.45)';
-          g.fillRect(a, drag.sy - 8, b - a, 16);
+          g.fillRect(a, drag.sy - 8, b - a, free ? thick : 16);
         }
         if (mode === 'snew' && drag) {
           g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 5; g.setLineDash([8, 6]);
@@ -609,10 +1049,10 @@
       function cleanName() {
         return ($('name').value.replace(/[^A-Za-z0-9 ]/g, '').trim().slice(0, 16)) || 'Custom';
       }
-      const R = Math.round;
+      const platArr = (q) => (q.s > 0 ? [q.x, q.y, q.w, q.h, q.s] : [q.x, q.y, q.w, q.h]).map(R);
       $('makeBtn').addEventListener('click', () => {
-        $('text').value = "{\n  name: '" + cleanName() + "',\n  platforms: [\n" +
-          plats.map((q) => '    [' + [q.x, q.y, q.w, q.h].map(R).join(', ') + '],').join('\n') + '\n  ],\n' +
+        $('text').value = "{\n  name: '" + cleanName() + "',\n  world: '" + world + "',\n  platforms: [\n" +
+          plats.map((q) => '    [' + platArr(q).join(', ') + '],').join('\n') + '\n  ],\n' +
           '  slopes: [\n' + slopes.map((s) => '    [' + [s.x1, s.y1, s.x2, s.y2].map(R).join(', ') + '],').join('\n') + '\n  ],\n' +
           '  pads: [\n' + pads.map((d) => '    [' + [d.x, d.y].map(R).join(', ') + '],').join('\n') + '\n  ],\n' +
           '  portals: [\n' + portals.map((p) => '    [' + [p.x1, p.y1, p.x2, p.y2].map(R).join(', ') + '],').join('\n') + '\n  ],\n},';
@@ -627,9 +1067,9 @@
         while (i < s.length && depth > 0) { if (s[i] === '[') depth++; else if (s[i] === ']') depth--; i++; }
         return s.slice(start, i - 1);
       }
-      // All the [a, b, c...] lists with exactly n numbers
-      function numLists(text, n) {
-        const re = new RegExp('\\[\\s*(-?\\d+(?:\\s*,\\s*-?\\d+){' + (n - 1) + '})\\s*\\]', 'g');
+      // All the [a, b, c...] lists with between nMin and nMax numbers
+      function numLists(text, nMin, nMax) {
+        const re = new RegExp('\\[\\s*(-?\\d+(?:\\.\\d+)?(?:\\s*,\\s*-?\\d+(?:\\.\\d+)?){' + (nMin - 1) + ',' + ((nMax || nMin) - 1) + '})\\s*\\]', 'g');
         const out = [];
         let m;
         while ((m = re.exec(text || ''))) out.push(m[1].split(',').map(Number));
@@ -639,15 +1079,16 @@
       $('loadBtn').addEventListener('click', () => {
         const s = $('text').value;
         const platText = section(s, 'platforms');
-        // Old text (only platforms, no section name) still works
-        const plist = numLists(platText !== null ? platText : s, 4).slice(0, 40);
+        const plist = numLists(platText !== null ? platText : s, 4, 5).slice(0, free ? 300 : 40);
         if (!plist.length) { $('msg').textContent = 'No platforms found in that text.'; return; }
-        plats = plist.map(([x, y, w, h]) => ({ x, y, w, h }));
-        slopes = numLists(section(s, 'slopes'), 4).slice(0, MAX_SLOPES).map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
-        pads = numLists(section(s, 'pads'), 2).slice(0, MAX_PADS).map(([x, y]) => ({ x, y }));
-        portals = numLists(section(s, 'portals'), 4).slice(0, MAX_PORTALS).map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
+        plats = plist.map(([x, y, w, h, st]) => ({ x, y, w, h, s: st || 0 }));
+        slopes = numLists(section(s, 'slopes'), 4).slice(0, free ? 100 : 20).map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
+        pads = numLists(section(s, 'pads'), 2).slice(0, free ? 60 : 10).map(([x, y]) => ({ x, y }));
+        portals = numLists(section(s, 'portals'), 4).slice(0, free ? 16 : 4).map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
         const nm = /name:\s*'([^']*)'/.exec(s);
         if (nm) $('name').value = nm[1];
+        const wm = /world:\s*'([a-z]+)'/.exec(s);
+        if (wm && LOOK_KIND[wm[1]]) { world = wm[1]; $('world').value = world; }
         sel = null; pending = null; save(); draw();
         $('msg').textContent = 'Loaded ' + plats.length + ' platforms, ' + slopes.length + ' slopes, ' + pads.length + ' jump pads, ' + portals.length + ' portal pairs.';
       });
@@ -668,14 +1109,19 @@
         socket.emit('uploadMap', {
           code,
           name: cleanName(),
-          platforms: plats.map((q) => [R(q.x), R(q.y), R(q.w), R(q.h)]),
+          world,
+          free,
+          platforms: plats.map(platArr),
           slopes: slopes.map((s) => [R(s.x1), R(s.y1), R(s.x2), R(s.y2)]),
           pads: pads.map((d) => [R(d.x), R(d.y)]),
           portals: portals.map((p) => [R(p.x1), R(p.y1), R(p.x2), R(p.y2)]),
         });
       });
 
+      paintStyleButtons();
+      markStyles();
       setTool('plat');
+      refresh();
     </script>
   </body>
 </html>

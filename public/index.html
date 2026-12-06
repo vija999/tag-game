@@ -67,6 +67,11 @@
         position: absolute; left: 50%; top: -6px; transform: translateX(-50%);
         font-size: 11px; background: #ffd23f; color: #222; padding: 1px 6px; border-radius: 8px; font-weight: bold;
       }
+      .skins { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 560px; }
+      .skin { width: 64px; height: 64px; padding: 0; border: none; border-radius: 14px; background: rgba(0, 0, 0, 0.3); cursor: pointer; }
+      .skin .cat { animation: none; }
+      .skin.on { outline: 4px solid #ffd23f; background: rgba(255, 210, 63, 0.25); }
+      .skin.taken { opacity: 0.3; cursor: default; }
       .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center; }
       .lbl { font-size: 20px; font-weight: bold; min-width: 70px; text-align: right; }
       .seg { display: flex; gap: 6px; }
@@ -134,6 +139,7 @@
         <div id="lobbyCode" class="code"></div>
         <div id="copyMsg" class="msg"></div>
         <div id="lobbyPlayers" class="players"></div>
+        <div class="row"><span class="lbl">COLOR</span><div class="skins" id="skinBtns"></div></div>
         <div class="row"><span class="lbl">MAP</span><div class="seg" id="mapBtns"></div></div>
         <div class="row"><span class="lbl">TIME</span><div class="seg" id="timeBtns"></div></div>
         <div id="hostHint" class="msg"></div>
@@ -162,9 +168,16 @@
             <button data-v="night">Night</button>
           </div>
         </div>
+        <div class="row"><span class="lbl">KEYS</span>
+          <div class="seg" id="segKeys">
+            <button data-v="arrows">Arrows</button>
+            <button data-v="wasd">WASD</button>
+            <button data-v="both">Both</button>
+          </div>
+        </div>
         <div class="controls">
-          <b>Left / Right arrows</b> &nbsp;run<br />
-          <b>Up arrow or Space</b> &nbsp;jump<br />
+          <b>Left / Right (or A / D)</b> &nbsp;run<br />
+          <b>Up / W / Space</b> &nbsp;jump<br />
           <b>M</b> &nbsp;mute everything<br />
           <b>F</b> &nbsp;fullscreen
         </div>

@@ -1,5 +1,6 @@
 // Shared by the server and the browser.
-// Each platform is [x, y, width, height]. The play area is 1600 x 900.
+// Each platform is [x, y, width, height] or [x, y, width, height, style].
+// style = a number from the "styles" list below (0 or missing = the look of the map's world).
 // The ground is the platform at y = 880 (its top edge is at 860).
 // Each slope is [x1, y1, x2, y2]: the walkable top line, with x1 < x2.
 // Each jump pad is [x, y]: y is the top of the platform it stands on.
@@ -12,7 +13,12 @@ const GAME_DATA = {
   skyHeight: 2400,
   spawnY: 835,
   times: [30, 60, 90],
+  // Block textures. A platform's optional 5th number picks one (0 = theme of the map).
+  styles: ['theme', 'grass', 'snow', 'sand', 'metal', 'stone', 'wood', 'ice', 'candy', 'crystal'],
+  // Looks for a whole map ("world"): meadow uses the Scene setting.
+  worlds: ['meadow', 'snow', 'desert', 'space'],
   maps: [
+    /* REMOVED MAPS (Meadow, Towers, Stepping Stones). To get them back, delete this line and the closing line after them.
     {
       name: 'Meadow',
       pads: [[775, 557], [520, 860]],
@@ -72,6 +78,7 @@ const GAME_DATA = {
       ],
       slopes: [],
     },
+    */
     {
       name: 'Snowfall',
       pads: [[640, 242]],

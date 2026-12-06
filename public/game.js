@@ -3,6 +3,7 @@ const others = {};
 let me = null;
 let cursors;
 let jumpKey;
+let wasd;
 let itId = null;
 let immuneEnd = 0;
 let gameState = { phase: 'lobby', timeLeft: 0 };
@@ -29,6 +30,7 @@ const RUN_SPEED = 250;
 const CAM_PAD_X = 300;       // extra space shown around the players (sideways)
 const CAM_PAD_Y = 220;       // extra space shown around the players (up/down)
 const CAM_MAX_ZOOM = 1.6;    // how far it may zoom in (1 = whole level)
+const WALL_SHOW = 70;        // how much of the side walls the camera shows past the level edge
 const FEET_OFFSET = 23;      // distance from the sprite centre down to the feet
 const PUFF_POOL = 30;        // max dust puffs on screen at once
 const BODY_H = 34;           // height of the player's body
@@ -86,7 +88,7 @@ const THEMES = {
     sun: null, moon: null,
     layers: [['peaks', 0x9aa3f0, 0.85, 860], ['hillsFar', 0x8e97e6, 0.9, 860], ['hillsNear', 0x7f89dd, 1, 880]],
     wall: 0x8791ea, fg: 0xffffff,
-    plat: { grass: 0xffffff, grassDark: 0xcfd8ff, body: 0x9aa6f5, bodyDark: 0x7480e0, dot: 0xb9c3fb },
+    plat: { grass: 0xffffff, grassDark: 0xcfd8ff, body: 0x9aa6f5, bodyDark: 0x7480e0, dot: 0xb9c3fb, kind: 'snow' },
     deco: SNOW_DECO,
   },
   desert: {
@@ -94,7 +96,7 @@ const THEMES = {
     sun: { x: 1200, y: 300, tint: 0xfff2a8 }, moon: null,
     layers: [['hillsFar', 0x7fd08f, 0.9, 860], ['dunes', 0xf0b36e, 0.85, 880], ['hillsNear', 0xf59a78, 1, 890]],
     wall: 0xffd36e, fg: 0xffc060,
-    plat: { grass: 0xffe08f, grassDark: 0xf0b560, body: 0xf2a65a, bodyDark: 0xd9803a, dot: 0xf9c27f },
+    plat: { grass: 0xffe08f, grassDark: 0xf0b560, body: 0xf2a65a, bodyDark: 0xd9803a, dot: 0xf9c27f, kind: 'sand' },
     deco: DESERT_DECO,
   },
   space: {
@@ -102,7 +104,7 @@ const THEMES = {
     sun: null, moon: { x: 1280, y: 140 },
     layers: [['orbs', 0x5b45c4, 0.6, 700], ['hillsFar', 0x1c2260, 0.8, 860], ['hillsNear', 0x141a4c, 1, 880]],
     wall: 0x14173f, fg: 0x6df0ff,
-    plat: { grass: 0x6df0ff, grassDark: 0x2fb5d6, body: 0x3b4468, bodyDark: 0x232a4a, dot: 0x5a6591 },
+    plat: { grass: 0x6df0ff, grassDark: 0x2fb5d6, body: 0x3b4468, bodyDark: 0x232a4a, dot: 0x5a6591, kind: 'metal' },
     deco: SPACE_DECO,
   },
 };
@@ -118,15 +120,20 @@ const settings = {
   music: load('tagMusic', 'on'),
   sfx: load('tagSfx', 'on'),
   scene: load('tagScene2', 'afternoon'),
+  keys: load('tagKeys', 'both'),
 };
 // The Scene setting only changes the green (meadow) maps
 if (!['afternoon', 'sunset', 'night'].includes(settings.scene)) settings.scene = 'afternoon';
+if (!['arrows', 'wasd', 'both'].includes(settings.keys)) settings.keys = 'both';
+function keyLeft() { return (settings.keys !== 'wasd' && cursors.left.isDown) || (settings.keys !== 'arrows' && wasd.left.isDown); }
+function keyRight() { return (settings.keys !== 'wasd' && cursors.right.isDown) || (settings.keys !== 'arrows' && wasd.right.isDown); }
+function keyJump() { return jumpKey.isDown || (settings.keys !== 'wasd' && cursors.up.isDown) || (settings.keys !== 'arrows' && wasd.up.isDown); }
 Sfx.setMusic(settings.music === 'on');
 Sfx.setSfx(settings.sfx === 'on');
 
 // Which theme a map uses
 function themeKeyFor(index, custom) {
-  if (custom) return settings.scene;
+  if (custom) return custom.world && custom.world !== 'meadow' && THEMES[custom.world] ? custom.world : settings.scene;
   const m = GAME_DATA.maps[index] || GAME_DATA.maps[0];
   return !m.world || m.world === 'meadow' ? settings.scene : m.world;
 }
@@ -176,6 +183,15 @@ function setShown(el, shown) { if (el._s !== shown) { el._s = shown; el.style.di
 // Buttons that stay focused would react to the Space bar, so let go of them
 document.addEventListener('click', (e) => { if (e.target && e.target.blur) e.target.blur(); });
 
+// "Play again" button on the results screen (host only)
+const restartBtn = document.createElement('button');
+restartBtn.textContent = 'PLAY AGAIN';
+restartBtn.style.cssText = 'position:absolute;left:50%;top:calc(50% + 120px);transform:translateX(-50%);display:none;' +
+  'pointer-events:auto;cursor:pointer;font:bold 26px "Trebuchet MS","Segoe UI",Arial,sans-serif;color:#fff;' +
+  'background:#ff7a3c;border:none;border-radius:40px;padding:12px 44px;box-shadow:0 6px 0 rgba(0,0,0,0.4);';
+restartBtn.addEventListener('click', () => socket.emit('restartGame'));
+hud.wrap.appendChild(restartBtn);
+
 function bindSeg(id, current, onPick) {
   const btns = $(id).querySelectorAll('button');
   const mark = (v) => btns.forEach((b) => b.classList.toggle('on', b.dataset.v === v));
@@ -193,6 +209,7 @@ bindSeg('segScene', settings.scene, (v) => {
   settings.scene = v; store('tagScene2', v);
   if (gameScene) gameScene.refreshTheme();
 });
+bindSeg('segKeys', settings.keys, (v) => { settings.keys = v; store('tagKeys', v); });
 
 function openSettings() {
   $('leaveBtn').style.display = lobby ? 'inline-block' : 'none';
@@ -261,6 +278,18 @@ function renderLobby() {
     '</div>'
   ).join('');
 
+  // Colour picker: your colour is outlined, colours other players use are greyed out
+  const taken = {};
+  ids.forEach((id) => { taken[lobby.players[id].skin] = id; });
+  let skinHtml = '';
+  for (let i = 0; i < 8; i++) {
+    const mine = taken[i] === socket.id;
+    const used = taken[i] && !mine;
+    skinHtml += '<button class="skin' + (mine ? ' on' : '') + (used ? ' taken' : '') + '" data-skin="' + i + '">' +
+      '<div class="cat small" style="background-position: 0 -' + (i * 64) + 'px"></div></button>';
+  }
+  $('skinBtns').innerHTML = skinHtml;
+
   // A custom map (from the editor) replaces the highlighted map button
   $('mapBtns').querySelectorAll('button').forEach((b) =>
     b.classList.toggle('on', !lobby.custom && Number(b.dataset.v) === lobby.map));
@@ -283,6 +312,11 @@ function renderLobby() {
     start.textContent = 'WAITING FOR HOST...';
   }
 }
+
+$('skinBtns').addEventListener('click', (e) => {
+  const b = e.target.closest('.skin');
+  if (b && !b.classList.contains('taken')) socket.emit('setSkin', Number(b.dataset.skin));
+});
 
 $('createBtn').addEventListener('click', () => { $('titleMsg').textContent = ''; socket.emit('createLobby'); });
 $('joinOpenBtn').addEventListener('click', () => {
@@ -359,6 +393,103 @@ function drawTile(g, pal, h) {
   g.fillStyle(pal.grassDark, 1); g.fillRect(0, 0, 32, 6);
   for (let k = 0; k < 4; k++) g.fillTriangle(k * 8, 5, k * 8 + 8, 5, k * 8 + 4, 10);
   g.fillStyle(pal.grass, 1); g.fillRect(0, 0, 32, 3);
+}
+
+// Block pictures. Body colors are used when a platform is thicker than a normal tile (free mode).
+const BLOCK_BODY = { grass: 0x8662e8, snow: 0x9aa6f5, sand: 0xf2a65a, metal: 0x3b4468, stone: 0x7a8091, wood: 0x9a6236, ice: 0x8fd8f8, candy: 0xff7fb0, crystal: 0x6a3fd0 };
+
+// One repeating 32-wide block picture of a given kind (h is 16 for platforms, 40 for the ground).
+function drawBlock(g, kind, pal, h) {
+  const big = h > 20;
+  if (kind === 'snow') {
+    g.fillStyle(0x9aa6f5, 1); g.fillRect(0, 0, 32, h);
+    g.fillStyle(0x7480e0, 1); g.fillRect(0, h - 3, 32, 3);
+    g.fillStyle(0xb2bcff, 1);
+    for (let y = 12; y < h - 3; y += 12) g.fillRect(0, y, 32, 1);
+    g.fillRect(big ? 10 : 16, big ? 12 : 9, 1, big ? 12 : 4);
+    if (big) g.fillRect(26, 24, 1, 12);
+    g.fillStyle(0xdbe3ff, 1);
+    g.fillTriangle(2, 8, 9, 8, 5, big ? 22 : 15);
+    g.fillTriangle(19, 8, 24, 8, 21, big ? 17 : 13);
+    g.fillStyle(0xcfd8ff, 1); g.fillRect(0, 4, 32, 4);
+    g.fillStyle(0xffffff, 1); g.fillRect(0, 0, 32, 5);
+    g.fillCircle(7, 5, 4); g.fillCircle(17, 6, 4); g.fillCircle(27, 5, 4);
+  } else if (kind === 'sand') {
+    g.fillStyle(0xf2a65a, 1); g.fillRect(0, 0, 32, h);
+    g.fillStyle(0xf7bd7e, 1);
+    for (let y = 9; y < h - 3; y += 10) g.fillRect(0, y, 32, 3);
+    g.fillStyle(0xd9803a, 1); g.fillRect(0, h - 3, 32, 3);
+    for (let y = 14; y < h - 3; y += 10) g.fillRect(0, y, 32, 1);
+    g.fillStyle(0xc96f2c, 1); g.fillRect(6, big ? 20 : 10, 3, 2); g.fillRect(22, big ? 31 : 11, 4, 2);
+    g.fillStyle(0xf0b560, 1); g.fillRect(0, 0, 32, 6);
+    g.fillStyle(0xffe08f, 1); g.fillRect(0, 0, 32, 5);
+    g.fillStyle(0xfff0c0, 1); g.fillRect(0, 0, 32, 2); g.fillEllipse(8, 5, 14, 5); g.fillEllipse(24, 5, 14, 5);
+  } else if (kind === 'metal') {
+    g.fillStyle(0x3b4468, 1); g.fillRect(0, 0, 32, h);
+    g.fillStyle(0x232a4a, 1); g.fillRect(0, h - 3, 32, 3); g.fillRect(0, 0, 1, h);
+    g.fillStyle(0x5a6591, 1); g.fillRect(6, big ? 14 : 7, 20, 3);
+    if (big) g.fillRect(6, 28, 20, 3);
+    g.fillStyle(0x9aa6d8, 1);
+    g.fillRect(3, big ? 12 : 6, 2, 2); g.fillRect(28, big ? 12 : 6, 2, 2);
+    if (big) { g.fillRect(3, 30, 2, 2); g.fillRect(28, 30, 2, 2); }
+    g.fillStyle(0x2fb5d6, 1); g.fillRect(0, 0, 32, 4);
+    g.fillStyle(0x6df0ff, 1); g.fillRect(0, 0, 32, 2);
+    g.fillStyle(0xffffff, 0.9); g.fillRect(4, 0, 7, 1); g.fillRect(20, 0, 7, 1);
+  } else if (kind === 'stone') {
+    g.fillStyle(0x7a8091, 1); g.fillRect(0, 0, 32, h);
+    const rows = big ? 4 : 2, rh = h / rows;
+    g.fillStyle(0x5e6475, 1);
+    for (let r = 0; r < rows; r++) {
+      g.fillRect(0, r * rh, 32, 1);
+      const j = r % 2 ? [8, 24] : [0, 16];
+      g.fillRect(j[0], r * rh, 1, rh); g.fillRect(j[1], r * rh, 1, rh);
+    }
+    g.fillStyle(0x4b5062, 1); g.fillRect(0, h - 3, 32, 3);
+    g.fillStyle(0x9aa0b0, 1); g.fillRect(0, 0, 32, 4);
+    g.fillStyle(0xc4c9d6, 1); g.fillRect(0, 0, 32, 2);
+    g.fillStyle(0x5aa15a, 1); g.fillRect(4, 3, 7, 3); g.fillRect(21, 3, 5, 2);
+  } else if (kind === 'wood') {
+    g.fillStyle(0x9a6236, 1); g.fillRect(0, 0, 32, h);
+    for (let y = 8; y < h; y += 8) {
+      g.fillStyle(0x6c4128, 1); g.fillRect(0, y, 32, 1);
+      g.fillStyle(0x7f4d2a, 1); g.fillRect(5, y - 5, 10, 1); g.fillRect(18, y - 3, 9, 1);
+      g.fillStyle(0x3a2a14, 1); g.fillRect(2, y - 4, 2, 2); g.fillRect(28, y - 4, 2, 2);
+    }
+    g.fillStyle(0x6c4128, 1); g.fillRect(0, h - 3, 32, 3);
+    g.fillStyle(0xc98d52, 1); g.fillRect(0, 0, 32, 3);
+  } else if (kind === 'ice') {
+    g.fillStyle(0x8fd8f8, 1); g.fillRect(0, 0, 32, h);
+    g.fillStyle(0xb9ecff, 1); g.fillRect(0, 0, 32, Math.floor(h * 0.55));
+    g.fillStyle(0xffffff, 0.55);
+    g.fillTriangle(10, 3, 16, 3, 6, h - 3); g.fillTriangle(24, 3, 28, 3, 21, h - 3);
+    g.fillRect(14, big ? 20 : 8, 6, 1);
+    g.fillStyle(0x5fb4e8, 1); g.fillRect(0, h - 3, 32, 3);
+    g.fillStyle(0xf2fdff, 1); g.fillRect(0, 0, 32, 3);
+  } else if (kind === 'candy') {
+    g.fillStyle(0xff7fb0, 1); g.fillRect(0, 0, 32, h);
+    g.fillStyle(0xffd3e6, 1);
+    for (let x0 = -16; x0 <= 48; x0 += 16) {
+      g.fillTriangle(x0, 0, x0 + 6, 0, x0 + 6 - h * 0.6, h);
+      g.fillTriangle(x0, 0, x0 + 6 - h * 0.6, h, x0 - h * 0.6, h);
+    }
+    g.fillStyle(0xd9548a, 1); g.fillRect(0, h - 3, 32, 3);
+    g.fillStyle(0xffffff, 1); g.fillRect(0, 0, 32, 5);
+    g.fillCircle(7, 5, 4); g.fillCircle(19, 6, 4); g.fillCircle(29, 5, 3);
+    g.fillStyle(0x3fd8f0, 1); g.fillRect(4, 2, 3, 1);
+    g.fillStyle(0xffd23f, 1); g.fillRect(14, 2, 3, 1);
+    g.fillStyle(0xff5252, 1); g.fillRect(24, 2, 3, 1);
+  } else if (kind === 'crystal') {
+    g.fillStyle(0x6a3fd0, 1); g.fillRect(0, 0, 32, h);
+    g.fillStyle(0x8d63f0, 1); g.fillTriangle(0, h, 10, 3, 20, h);
+    g.fillStyle(0x4a2a9a, 1); g.fillTriangle(14, h, 24, 3, 32, h);
+    g.fillStyle(0x3a1f7a, 1); g.fillRect(0, h - 3, 32, 3);
+    g.fillStyle(0xa56bff, 1); g.fillRect(0, 0, 32, 4);
+    g.fillStyle(0xd9a8ff, 1); g.fillRect(0, 0, 32, 2);
+    g.fillStyle(0xffffff, 1); g.fillRect(8, 7, 2, 2); g.fillRect(24, 9, 2, 2);
+    if (big) g.fillRect(14, 24, 2, 2);
+  } else {
+    drawTile(g, pal, h);
+  }
 }
 
 // Smooth rolling hills (white, so they can be tinted any color). The wave repeats
@@ -477,23 +608,51 @@ function makeGameTextures(scene) {
     g.fillStyle(0xffffff, 1);    g.fillTriangle(2, 0, 18, 0, 10, 13);
   });
 
-  // Jump pad (52 x 16): a spring under a bouncy pink plate
-  mk(scene, 'pad', 52, 16, (g) => {
-    g.fillStyle(0x2a3050, 1); g.fillRoundedRect(6, 11, 40, 5, 2);
-    g.lineStyle(3, 0xcfd6f2, 1);
-    g.lineBetween(14, 11, 38, 8); g.lineBetween(38, 8, 14, 5);
-    g.fillStyle(0xff5a8a, 1); g.fillRoundedRect(2, 0, 48, 6, 3);
-    g.fillStyle(0xffa0bc, 1); g.fillRect(8, 1, 36, 2);
+  // Jump pad (60 x 32): metal base, coil spring, glossy pink plate with an arrow
+  mk(scene, 'padB', 60, 32, (g) => {
+    g.fillStyle(0x1d2340, 1); g.fillRoundedRect(4, 23, 52, 9, 3);
+    g.fillStyle(0x4a557f, 1); g.fillRect(8, 24, 44, 2);
+    g.fillStyle(0x9aa6d8, 1); g.fillCircle(10, 28, 2); g.fillCircle(50, 28, 2);
+    g.lineStyle(5, 0x7d89b8, 1);
+    g.lineBetween(14, 22, 46, 17); g.lineBetween(46, 17, 14, 12); g.lineBetween(14, 12, 46, 8);
+    g.lineStyle(2, 0xe3e8ff, 1);
+    g.lineBetween(14, 21, 46, 16); g.lineBetween(46, 16, 14, 11); g.lineBetween(14, 11, 46, 7);
+    g.fillStyle(0xc23a68, 1); g.fillRoundedRect(2, 2, 56, 9, 4);
+    g.fillStyle(0xff5a8a, 1); g.fillRoundedRect(2, 0, 56, 8, 4);
+    g.fillStyle(0xffa0bc, 1); g.fillRoundedRect(7, 1, 46, 2, 1);
+    g.lineStyle(2, 0xffffff, 0.95); g.lineBetween(21, 6, 30, 2); g.lineBetween(30, 2, 39, 6);
+  });
+  // Chevron that floats up above a pad
+  mk(scene, 'chev', 28, 18, (g) => {
+    g.lineStyle(4, 0xffffff, 1); g.lineBetween(2, 15, 14, 3); g.lineBetween(14, 3, 26, 15);
   });
 
-  // Portal pieces (white, tinted with the color of each pair)
-  mk(scene, 'pFill', 48, 80, (g) => {
-    g.fillStyle(0xffffff, 0.30); g.fillEllipse(24, 40, 44, 76);
-    g.fillStyle(0xffffff, 0.35); g.fillEllipse(24, 40, 30, 56);
-    g.fillStyle(0xffffff, 0.8); g.fillEllipse(24, 40, 12, 28);
+  // Portal: 8 frames of a spinning spiral inside an oval (white, tinted per pair; the dark core stays dark)
+  for (let f = 0; f < 8; f++) {
+    mk(scene, 'portal' + f, 64, 96, (g) => {
+      g.fillStyle(0x000000, 0.35); g.fillEllipse(32, 48, 58, 92);
+      g.fillStyle(0x000000, 0.4); g.fillEllipse(32, 48, 42, 70);
+      g.fillStyle(0x000000, 0.5); g.fillEllipse(32, 48, 24, 42);
+      const phase = (f / 8) * (Math.PI * 2 / 3);
+      for (let a = 0; a < 3; a++) {
+        for (let s = 0; s < 36; s++) {
+          const t = s / 36;
+          const ang = a * (Math.PI * 2 / 3) + t * 3.4 + phase;
+          const r = 0.1 + 0.9 * t;
+          g.fillStyle(0xffffff, 0.2 + 0.8 * t);
+          g.fillCircle(32 + Math.cos(ang) * 27 * r, 48 + Math.sin(ang) * 44 * r, 1 + 2.8 * t);
+        }
+      }
+      g.lineStyle(2, 0xffffff, 0.4); g.strokeEllipse(32, 48, 46, 78);
+      g.lineStyle(4, 0xffffff, 1); g.strokeEllipse(32, 48, 55, 90);
+    });
+  }
+  mk(scene, 'portalGlow', 120, 160, (g) => {
+    for (let i = 0; i < 8; i++) { g.fillStyle(0xffffff, 0.07); g.fillEllipse(60, 80, 120 - i * 13, 160 - i * 17); }
   });
-  mk(scene, 'pRing', 48, 80, (g) => {
-    g.lineStyle(4, 0xffffff, 1); g.strokeEllipse(24, 40, 40, 72);
+  mk(scene, 'spark', 12, 12, (g) => {
+    g.fillStyle(0xffffff, 0.3); g.fillCircle(6, 6, 6);
+    g.fillStyle(0xffffff, 1); g.fillCircle(6, 6, 3);
   });
 
   // Soft foreground pillar (drawn see-through in front of the ground)
@@ -681,7 +840,14 @@ function makeSceneryTextures(scene) {
   Object.keys(THEMES).forEach((name) => {
     const pal = THEMES[name].plat;
     [['tile_', 16], ['ground_', 40]].forEach(([prefix, h]) => {
-      mk(scene, prefix + name, 32, h, (g) => drawTile(g, pal, h));
+      mk(scene, prefix + name, 32, h, (g) => drawBlock(g, pal.kind || 'grass', pal, h));
+    });
+  });
+  // One set of tiles for every block style the editor offers
+  GAME_DATA.styles.forEach((kind, i) => {
+    if (i === 0) return;
+    [['tile_k_', 16], ['ground_k_', 40]].forEach(([prefix, h]) => {
+      mk(scene, prefix + kind, 32, h, (g) => drawBlock(g, kind, THEMES.afternoon.plat, h));
     });
   });
   makeBackgroundTextures(scene);
@@ -701,6 +867,7 @@ class MainScene extends Phaser.Scene {
     gameScene = this;
     cursors = this.input.keyboard.createCursorKeys();
     jumpKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+    wasd = this.input.keyboard.addKeys({ up: 'W', left: 'A', right: 'D' }, false);
     this.prevVy = 0;
     this.wasOnGround = false;
     this.onSlope = false;
@@ -791,7 +958,7 @@ class MainScene extends Phaser.Scene {
     this.input.keyboard.on('keydown-F', () => { this.scale.toggleFullscreen(); });
 
     // ----- Camera starts showing the whole level -----
-    this.camZoom = Math.min(this.scale.width / GAME_W, this.scale.height / VIEW_H);
+    this.camZoom = Math.min(this.scale.width / (GAME_W + WALL_SHOW * 2), this.scale.height / VIEW_H);
     this.camX = GAME_W / 2;
     this.camY = (VIEW_TOP + VIEW_BOTTOM) / 2;
     this.cameras.main.setZoom(this.camZoom);
@@ -892,9 +1059,20 @@ class MainScene extends Phaser.Scene {
       this.decor.push(s);
     });
 
-    list.forEach(([x, y, w, h], i) => {
+    list.forEach(([x, y, w, h, st], i) => {
       const ground = h > 24;
-      const p = this.add.tileSprite(x, y, w, h, (ground ? 'ground_' : 'tile_') + this.themeKey).setDepth(0);
+      const kind = st > 0 && GAME_DATA.styles[st] ? GAME_DATA.styles[st] : null;
+      const tex = kind ? 'k_' + kind : this.themeKey;
+      let p;
+      if (h === 16 || h === 40 || h < 16) {
+        p = this.add.tileSprite(x, y, w, h, (ground ? 'ground_' : 'tile_') + tex).setDepth(0);
+      } else {
+        // odd thickness (free mode): a plain body with a picture strip on top
+        const bodyCol = BLOCK_BODY[kind || th.plat.kind || 'grass'] || th.plat.body;
+        p = this.add.rectangle(x, y, w, h, bodyCol).setDepth(0);
+        const capH = h >= 40 ? 40 : 16;
+        this.decor.push(this.add.tileSprite(x, y - h / 2 + capH / 2, w, capH, (capH === 40 ? 'ground_' : 'tile_') + tex).setDepth(0));
+      }
       this.physics.add.existing(p, true);
       this.platforms.add(p);
       this.decorate(th, seed, i, x, y, w, h, list);
@@ -902,9 +1080,11 @@ class MainScene extends Phaser.Scene {
 
     // Jump pads
     for (const [x, y] of padList) {
-      const img = this.add.image(x, y, 'pad').setOrigin(0.5, 1).setDepth(2);
+      const img = this.add.image(x, y, 'padB').setOrigin(0.5, 1).setDepth(2);
       this.decor.push(img);
-      this.pads.push({ x, y, img, t: -1000 });
+      const chev = this.add.image(x, y - 30, 'chev').setDepth(3).setTint(0xff7aa8).setBlendMode(Phaser.BlendModes.ADD);
+      this.decor.push(chev);
+      this.pads.push({ x, y, img, chev, t: -1000 });
     }
 
     // Portals come in pairs, one color per pair
@@ -912,11 +1092,12 @@ class MainScene extends Phaser.Scene {
       const col = PORTAL_COLORS[i % PORTAL_COLORS.length];
       const base = this.portalEnds.length;
       [{ x: x1, y: y1 }, { x: x2, y: y2 }].forEach((e, k) => {
-        const cy = e.y - 40;
-        const fill = this.add.image(e.x, cy, 'pFill').setDepth(2).setTint(col);
-        const rings = [0, 1, 2].map(() => this.add.image(e.x, cy, 'pRing').setDepth(2).setTint(col));
-        this.decor.push(fill, ...rings);
-        this.portalFx.push(rings);
+        const cy = e.y - 48;
+        const glow = this.add.image(e.x, cy, 'portalGlow').setDepth(2).setTint(col).setBlendMode(Phaser.BlendModes.ADD);
+        const body = this.add.image(e.x, cy, 'portal0').setDepth(2).setTint(col);
+        const sparks = [0, 1, 2, 3].map(() => this.add.image(e.x, cy, 'spark').setDepth(3).setBlendMode(Phaser.BlendModes.ADD));
+        this.decor.push(glow, body, ...sparks);
+        this.portalFx.push({ x: e.x, y: cy, glow, body, sparks, ph: Math.random() * 6 });
         this.portalEnds.push({ x: e.x, y: e.y, to: base + (1 - k) });
       });
     });
@@ -985,16 +1166,33 @@ class MainScene extends Phaser.Scene {
   }
 
   // Height of the nearest slope surface under x, if the feet are close to it
-  slopeHit(x, feet, up, down) {
+  slopeHit(x, feet, up, down, prev) {
     let best = null;
     for (const s of this.slopes) {
       if (x < s.x1 || x > s.x2) continue;
       const y = s.y1 + (s.y2 - s.y1) * (x - s.x1) / (s.x2 - s.x1);
-      if (feet >= y - up && feet <= y + down && (best === null || y < best.y)) {
+      if (feet >= y - up && feet <= y + down && (prev === undefined || prev <= y + 6) && (best === null || y < best.y)) {
         best = { y, angle: Math.atan2(s.y2 - s.y1, s.x2 - s.x1) };
       }
     }
     return best;
+  }
+
+  // Is my body stuck under a slope (the space below it is too low)? Slopes are solid from underneath.
+  underSlope(x, y) {
+    const bottom = y + FEET_OFFSET;
+    const top = bottom - BODY_H;
+    for (const s of this.slopes) {
+      if (x < s.x1 || x > s.x2) continue;
+      const surf = s.y1 + (s.y2 - s.y1) * (x - s.x1) / (s.x2 - s.x1);
+      if (bottom <= surf + 8) continue;   // standing on it, or above it
+      for (const sx of [x - 12, x, x + 12]) {
+        if (sx < s.x1 || sx > s.x2) continue;
+        const under = s.y1 + (s.y2 - s.y1) * (sx - s.x1) / (s.x2 - s.x1) + s.vt;
+        if (top < under) return true;
+      }
+    }
+    return false;
   }
 
   slopeAt(x, feet, up, down) {
@@ -1031,6 +1229,15 @@ class MainScene extends Phaser.Scene {
     this.spawnPuff(x, y - 2, 0, -14, 0.3);
   }
 
+  // Dust burst around a player who just got tagged
+  tagBurst(x, y) {
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + Math.random() * 0.3;
+      const sp = 90 + Math.random() * 90;
+      this.spawnPuff(x + Math.cos(a) * 8, y + Math.sin(a) * 8, Math.cos(a) * sp, Math.sin(a) * sp, 0.55);
+    }
+  }
+
   makeOther(p) {
     const s = this.add.image(p.x, p.y, 'ninja', p.skin * FRAMES_PER_SKIN)
       .setScale(CHAR_SCALE).setDepth(5);
@@ -1040,6 +1247,8 @@ class MainScene extends Phaser.Scene {
     s.tilt = 0;
     s.wasAir = false;
     s.dustAt = 0;
+    s.tx = p.x;   // where the server says they are; the picture glides there
+    s.ty = p.y;
     return s;
   }
 
@@ -1080,15 +1289,19 @@ class MainScene extends Phaser.Scene {
   onPlayerMoved(p) {
     const s = others[p.id];
     if (!s) return;
-    if (p.x < s.x - 0.5) s.setFlipX(true);
-    else if (p.x > s.x + 0.5) s.setFlipX(false);
+    // Compare with the last known spot (the picture itself is still gliding)
+    if (p.x < s.tx - 0.5) s.setFlipX(true);
+    else if (p.x > s.tx + 0.5) s.setFlipX(false);
     // Walking on a slope changes the height too, so that does not count as being in the air
     const hit = this.slopeHit(p.x, p.y + FEET_OFFSET, 8, 8);
-    s.air = Math.abs(p.y - s.y) > 0.5 && !hit;
+    s.air = Math.abs(p.y - s.ty) > 0.5 && !hit;
     s.tilt = hit ? hit.angle * SLOPE_TILT : 0;
     s.movedAt = this.time.now;
-    s.runningX = Math.abs(p.x - s.x) > 0.5;
-    s.setPosition(p.x, p.y);
+    s.runningX = Math.abs(p.x - s.tx) > 0.5;
+    // Big jump (portal): appear there at once. Otherwise glide in update().
+    if (Math.abs(p.x - s.tx) > 150 || Math.abs(p.y - s.ty) > 150) s.setPosition(p.x, p.y);
+    s.tx = p.x;
+    s.ty = p.y;
   }
 
   onPlayerLeft(id) {
@@ -1107,7 +1320,7 @@ class MainScene extends Phaser.Scene {
   updateCamera(delta, snap) {
     const w = this.scale.width;
     const h = this.scale.height;
-    const baseZoom = Math.min(w / GAME_W, h / VIEW_H);   // zoom that shows the whole level
+    const baseZoom = Math.min(w / (GAME_W + WALL_SHOW * 2), h / VIEW_H);   // zoom that shows the whole level plus a strip of wall
 
     let minX = me.x, maxX = me.x, minY = me.y, maxY = me.y;
     for (const id in others) {
@@ -1132,7 +1345,7 @@ class MainScene extends Phaser.Scene {
     const halfH = h / this.camZoom / 2;
     let tx = (minX + maxX) / 2;
     let ty = (minY + maxY) / 2;
-    tx = halfW >= GAME_W / 2 ? GAME_W / 2 : Phaser.Math.Clamp(tx, halfW, GAME_W - halfW);
+    tx = halfW >= GAME_W / 2 + WALL_SHOW ? GAME_W / 2 : Phaser.Math.Clamp(tx, halfW - WALL_SHOW, GAME_W - halfW + WALL_SHOW);
     const lowY = -SKY_H + halfH;           // highest the camera can go
     const highY = VIEW_BOTTOM - halfH;     // lowest the camera can go
     ty = lowY > highY ? (lowY + highY) / 2 : Phaser.Math.Clamp(ty, lowY, highY);
@@ -1169,9 +1382,14 @@ class MainScene extends Phaser.Scene {
     if (!me) return;
 
     // ----- Movement -----
-    if (cursors.left.isDown) { me.body.setVelocityX(-RUN_SPEED); me.setFlipX(true); }
-    else if (cursors.right.isDown) { me.body.setVelocityX(RUN_SPEED); me.setFlipX(false); }
+    if (keyLeft()) { me.body.setVelocityX(-RUN_SPEED); me.setFlipX(true); }
+    else if (keyRight()) { me.body.setVelocityX(RUN_SPEED); me.setFlipX(false); }
     else me.body.setVelocityX(0);
+
+    // Slopes are solid from underneath: you cannot walk into the space under one that is too low
+    if (this.slopes.length && !this.onSlope && this.pX !== undefined && me.x !== this.pX) {
+      if (this.underSlope(me.x, me.y) && !this.underSlope(this.pX, this.pBottom - FEET_OFFSET)) me.x = this.pX;
+    }
 
     // Slopes: when the feet reach a slope surface, stand on it like a floor.
     // Going up (jumping) passes through, so slopes work like one-way platforms.
@@ -1179,7 +1397,7 @@ class MainScene extends Phaser.Scene {
     let tiltTarget = 0;
     if (this.slopes.length && me.body.velocity.y >= 0 && time - this.stepT > 150) {
       const feet = me.body.bottom;
-      const hit = this.slopeHit(me.x, feet, this.onSlope ? 12 : 3, 14 + me.body.velocity.y / 30);
+      const hit = this.slopeHit(me.x, feet, this.onSlope ? 12 : 3, 14 + me.body.velocity.y / 30, this.onSlope ? undefined : this.pBottom);
       if (hit) {
         me.y += hit.y - feet;
         me.body.setVelocityY(0);
@@ -1212,7 +1430,7 @@ class MainScene extends Phaser.Scene {
     // Top of a slope: my body bumps the side of the platform it joins.
     // If that happens just after walking on a slope, step up onto the platform.
     let stepped = false;
-    const want = cursors.left.isDown ? -1 : cursors.right.isDown ? 1 : 0;
+    const want = keyLeft() ? -1 : keyRight() ? 1 : 0;
     const bumped = (want < 0 && me.body.blocked.left) || (want > 0 && me.body.blocked.right);
     if (bumped && time - this.slopeT < 200) {
       const feet = me.y + FEET_OFFSET;
@@ -1235,6 +1453,18 @@ class MainScene extends Phaser.Scene {
 
     // Lean along the slope (smoothly)
     me.rotation += (tiltTarget - me.rotation) * Math.min(1, delta * 0.02);
+
+    // Safety net: if this frame put my body inside a slope when last frame it was not, undo the move
+    if (this.slopes.length && !onSlope && !stepped && this.pX !== undefined) {
+      const prevY = this.pBottom - FEET_OFFSET;
+      if (this.underSlope(me.x, me.y) && !this.underSlope(this.pX, prevY)) {
+        me.x = this.pX;                        // first undo only the sideways move
+        if (this.underSlope(me.x, me.y)) {     // still inside: undo the up/down move too
+          me.y = prevY;
+          if (me.body.velocity.y < 0) me.body.setVelocityY(0);
+        }
+      }
+    }
 
     const feetY = me.y + FEET_OFFSET;
     let onGround = me.body.blocked.down || me.body.touching.down || onSlope || stepped;
@@ -1259,7 +1489,7 @@ class MainScene extends Phaser.Scene {
       let zone = -1;
       for (let i = 0; i < this.portalEnds.length; i++) {
         const e = this.portalEnds[i];
-        if (Math.abs(me.x - e.x) < 20 && Math.abs(me.y - (e.y - 40)) < 44) { zone = i; break; }
+        if (Math.abs(me.x - e.x) < 22 && Math.abs(me.y - (e.y - 48)) < 50) { zone = i; break; }
       }
       if (zone === -1) {
         this.portalArmed = true;
@@ -1274,7 +1504,7 @@ class MainScene extends Phaser.Scene {
         this.spawnPuff(to.x, to.y - 20, 0, -30, 0.5);
       }
     }
-    if ((cursors.up.isDown || jumpKey.isDown) && onGround) {
+    if (keyJump() && onGround) {
       me.body.setVelocityY(-580);
       Sfx.jump();
       this.spawnPuff(me.x - 8, feetY, -35, -10, 0.35);
@@ -1296,6 +1526,7 @@ class MainScene extends Phaser.Scene {
 
     this.pBottom = me.y + FEET_OFFSET;
     this.pTop = this.pBottom - BODY_H;
+    this.pX = me.x;
 
     if (!this.last || this.last.x !== me.x || this.last.y !== me.y) {
       socket.emit('move', { x: me.x, y: me.y });
@@ -1311,6 +1542,11 @@ class MainScene extends Phaser.Scene {
 
     for (const id in others) {
       const s = others[id];
+      // Glide toward the last position the server sent (hides network jitter)
+      const glide = Math.min(1, delta * 0.02);
+      s.x += (s.tx - s.x) * glide;
+      s.y += (s.ty - s.y) * glide;
+
       const moving = time - s.movedAt < 150;
       let of = 0;
       if (moving) {
@@ -1336,16 +1572,21 @@ class MainScene extends Phaser.Scene {
     this.camSnap = false;
     this.updateParallax();
 
-    // Pads squash when used, portal rings pulse inward
+    // Pads bounce when used and float little arrows; portals spin and sparkle
     for (const p of this.pads) {
-      const k = Math.min(1, (time - p.t) / 220);
-      p.img.setScale(1.15 - 0.15 * k, 0.45 + 0.55 * k);
+      const s = (time - p.t) / 1000;
+      const sy = s < 0.7 ? 1 - 0.5 * Math.exp(-7 * s) * Math.cos(s * 24) : 1;
+      p.img.setScale(0.8 * (1 + (1 - sy) * 0.35), 0.8 * sy);
+      const f = ((time / 900) + p.x * 0.01) % 1;
+      p.chev.setPosition(p.x, p.y - 26 - f * 36).setAlpha(Math.sin(f * Math.PI) * 0.8);
     }
-    for (const rings of this.portalFx) {
-      for (let r = 0; r < 3; r++) {
-        const ph = ((time / 1100) + r / 3) % 1;
-        rings[r].setScale(1 - ph * 0.7).setAlpha(Math.sin(ph * Math.PI));
-      }
+    for (const f of this.portalFx) {
+      f.body.setTexture('portal' + (Math.floor(time / 70) % 8));
+      f.glow.setAlpha(0.45 + 0.2 * Math.sin(time / 260 + f.ph)).setScale(1 + 0.04 * Math.sin(time / 300 + f.ph));
+      f.sparks.forEach((s, k) => {
+        const a = time / 520 + f.ph + k * Math.PI / 2;
+        s.setPosition(f.x + Math.cos(a) * 31, f.y + Math.sin(a) * 49).setScale(0.7 + 0.4 * Math.sin(a * 2));
+      });
     }
 
     // ----- Who is "it" -----
@@ -1353,8 +1594,6 @@ class MainScene extends Phaser.Scene {
 
     const itSprite = itId ? this.spriteFor(itId) : null;
     if (itSprite) {
-      const flickering = time < immuneEnd && Math.floor(time / 100) % 2 === 0;
-      if (flickering) itSprite.setAlpha(0.4);
 
       // Sword on the back: opposite to the direction the character faces
       const dir = itSprite.flipX ? -1 : 1;
@@ -1364,7 +1603,7 @@ class MainScene extends Phaser.Scene {
         .setPosition(itSprite.x - 7 * dir, itSprite.y - 1)
         .setRotation(-0.7 * dir + sway + itSprite.rotation)
         .setFlipX(dir === -1)
-        .setAlpha(flickering ? 0.4 : 1);
+        .setAlpha(1);
     } else {
       this.sword.setVisible(false);
     }
@@ -1382,9 +1621,7 @@ class MainScene extends Phaser.Scene {
       this.lastSecs = secs;
 
       const iAmIt = itId === socket.id;
-      setText(hud.status, iAmIt ? "YOU'RE IT! Tag someone!" : 'RUN AWAY!');
-      setBg(hud.status, iAmIt ? '#ff4d5e' : '#2fbf71');
-      setShown(hud.status, true);
+      setShown(hud.status, false);
     } else {
       setText(hud.timer, '');
       setAnim(hud.timer, '');
@@ -1405,8 +1642,10 @@ class MainScene extends Phaser.Scene {
       text.push('', 'Back to the lobby soon...');
       setText(hud.center, text.join('\n'));
       setShown(hud.center, true);
+      setShown(restartBtn, !!lobby && lobby.hostId === socket.id);
     } else {
       setShown(hud.center, false);
+      setShown(restartBtn, false);
     }
   }
 }
@@ -1470,6 +1709,8 @@ socket.on('itChanged', (data) => {
     if (itId === socket.id) Sfx.gotTagged();      // you just got tagged
     else if (prev === socket.id) Sfx.tag();       // you tagged someone
     else Sfx.blip();                              // other players
+    const tagged = gameScene.spriteFor(itId);
+    if (tagged) gameScene.tagBurst(tagged.x, tagged.y);
   }
 });
 
