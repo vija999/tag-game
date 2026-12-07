@@ -2,7 +2,7 @@
 <html>
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Ninja Tag</title>
     <style>
       html, body {
@@ -15,12 +15,12 @@
       /* ----- Menu ----- */
       #menu {
         position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 30;
-        display: flex; align-items: center; justify-content: center;
+        display: flex; justify-content: center; -webkit-overflow-scrolling: touch;
         background: linear-gradient(#1d3a8a, #0b1030 75%); color: #fff;
         overflow-y: auto;
       }
       #menu.hidden { display: none; }
-      .screen { display: none; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 16px; }
+      .screen { display: none; flex-direction: column; align-items: center; gap: 14px; text-align: center; padding: 16px; margin: auto 0; }
       .screen.show { display: flex; }
       h1.title {
         margin: 0; font-size: clamp(44px, 11vw, 110px); letter-spacing: 4px;
@@ -98,15 +98,77 @@
       #settingsModal .card {
         background: #1c2a66; color: #fff; border-radius: 22px; padding: 22px 28px;
         display: flex; flex-direction: column; gap: 14px; align-items: center;
-        max-width: 92vw; max-height: 92vh; overflow-y: auto; border: 4px solid #fff;
+        max-width: 92vw; max-height: 92vh; max-height: 92dvh; overflow-y: auto; border: 4px solid #fff;
       }
       .controls { text-align: left; font-size: 16px; line-height: 1.6; background: rgba(0, 0, 0, 0.25); padding: 10px 16px; border-radius: 12px; }
       .controls b { color: #ffd23f; }
+      /* ----- Touch controls ----- */
+      html, body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+      input { -webkit-user-select: text; user-select: text; }
+      #touchUI { display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 0; z-index: 15; }
+      #touchUI.show { display: block; }
+      .tbtn {
+        position: fixed; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+        width: 130px; height: 130px; color: #3f9bff; opacity: 0.5;
+        font-size: 92px; line-height: 130px; text-align: center; touch-action: none;
+        text-shadow: 0 0 6px rgba(0, 40, 120, 0.6);
+      }
+      .tbtn.down { opacity: 0.85; color: #8cc8ff; }
+      #tLeft { left: 8px; }
+      #tRight { left: 142px; }
+      #tJump { right: 12px; width: 160px; height: 160px; font-size: 112px; line-height: 160px; }
+      #rotateMsg {
+        display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 50;
+        background: #0b1030; color: #fff; font-size: 26px; font-weight: bold;
+        align-items: center; justify-content: center; text-align: center; padding: 20px;
+      }
+      @media (orientation: portrait) and (pointer: coarse) { #rotateMsg { display: flex; } }
+
+      /* ----- Emotes ----- */
+      #emoteBtn {
+        display: none; position: fixed; top: 10px; right: 60px; z-index: 20;
+        width: 42px; height: 42px; font-size: 24px; line-height: 1; cursor: pointer;
+        border-radius: 12px; border: 2px solid #fff; background: rgba(0, 0, 0, 0.5); color: #fff;
+      }
+      #emoteWheel { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 25; background: rgba(5, 10, 40, 0.55); }
+      #emoteWheel.show { display: block; }
+      .ebtn, #eClose {
+        position: absolute; border-radius: 50%; border: 3px solid #fff; padding: 0; cursor: pointer;
+        background: rgba(28, 42, 102, 0.92); display: flex; align-items: center; justify-content: center;
+        touch-action: manipulation;
+      }
+      .ebtn:active { background: #ffd23f; }
+      .ebtn canvas { width: 78%; height: 78%; pointer-events: none; }
+      #eClose { color: #fff; font: bold 22px Arial, sans-serif; background: rgba(0, 0, 0, 0.5); }
+
+      /* ----- Compact menus on short screens (phones sideways) ----- */
+      @media (max-height: 520px) {
+        .screen { gap: 6px; padding: 8px; }
+        .cats { display: none; }
+        h1.title { font-size: 44px; text-shadow: 0 3px 0 #ff7a3c; }
+        h2 { font-size: 22px; }
+        .btn { font-size: 18px; padding: 6px 28px; min-width: 200px; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.4); }
+        .code { font-size: 38px; padding: 0 18px; letter-spacing: 6px; }
+        .players { min-height: 0; }
+        .msg { min-height: 0; font-size: 14px; }
+        .lbl { font-size: 16px; min-width: 56px; }
+        .seg button { font-size: 15px; padding: 5px 12px; }
+        #settingsModal .card { padding: 12px 18px; gap: 8px; }
+        .controls { font-size: 13px; line-height: 1.4; padding: 6px 12px; }
+      }
     </style>
   </head>
   <body>
     <div id="game"></div>
     <button id="gearBtn" title="Settings">&#9881;</button>
+    <button id="emoteBtn" title="Emotes">&#9786;&#xFE0E;</button>
+    <div id="touchUI">
+      <div class="tbtn" id="tLeft">&#9664;&#xFE0E;</div>
+      <div class="tbtn" id="tRight">&#9654;&#xFE0E;</div>
+      <div class="tbtn" id="tJump">&#9650;&#xFE0E;</div>
+    </div>
+    <div id="rotateMsg">Please turn your phone sideways<br />(landscape)</div>
+    <div id="emoteWheel"><button id="eClose">&#10005;</button></div>
 
     <div id="menu">
       <!-- Title -->
@@ -175,11 +237,16 @@
             <button data-v="both">Both</button>
           </div>
         </div>
+        <div class="row" id="fsRow" style="display: none"><span class="lbl">SCREEN</span>
+          <div class="seg"><button id="fsBtn">FULLSCREEN</button></div>
+        </div>
         <div class="controls">
           <b>Left / Right (or A / D)</b> &nbsp;run<br />
           <b>Up / W / Space</b> &nbsp;jump<br />
           <b>M</b> &nbsp;mute everything<br />
-          <b>F</b> &nbsp;fullscreen
+          <b>F</b> &nbsp;fullscreen<br />
+          <b>E</b> &nbsp;emote wheel (or keys 1 to 9 and 0)
+          <br /><b>Touch screens:</b> &nbsp;use the 3 arrows at the bottom
         </div>
         <div class="row">
           <button class="btn gray small" id="leaveBtn" style="display: none">LEAVE LOBBY</button>

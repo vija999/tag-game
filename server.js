@@ -13,11 +13,15 @@ app.use(express.static(path.join(__dirname, 'public')));
 const PLAYER_SIZE = 34;
 const TAG_COOLDOWN = 500;    // ms of immunity after a tag
 const RESULTS_TIME = 10000;   // ms to show results
+const COUNTDOWN = 3000;      // ms of "3, 2, 1" before a round starts
+const START_GRACE = 1000;    // ms after GO before "it" can tag
 const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 8;
 const SKIN_COUNT = 8;        // number of colors in ninja.png
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MAX_CUSTOM_PLATFORMS = 40;
+const EMOTE_COUNT = 11;      // emotes 0 to 10 (the pictures live in game.js)
+const EMOTE_GAP = 800;       // ms between two emotes from the same player
 
 // Every lobby is a "room": { code, hostId, players, itId, immuneUntil, phase, phaseEnd, map, time, customMap }
 // phase: 'lobby' | 'playing' | 'results'
@@ -88,12 +92,13 @@ function cleanMap(data) {
   const inLevel = (x, y) => x >= 0 && x <= GAME_DATA.width && y >= 0 && y <= GAME_DATA.height;
   const slopes = [];
   for (const s of (Array.isArray(data.slopes) ? data.slopes : [])) {
-    if (!Array.isArray(s) || s.length !== 4) return null;
-    const [x1, y1, x2, y2] = s.map(num);
+    if (!Array.isArray(s) || (s.length !== 4 && s.length !== 5)) return null;
+    const [x1, y1, x2, y2, st = 0] = s.map(num);
     if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
     if (!inLevel(x1, y1) || !inLevel(x2, y2)) return null;
     if (free ? (x2 - x1 < 4 || Math.abs(y2 - y1) > (x2 - x1) * 6) : (x2 - x1 < 20 || Math.abs(y2 - y1) > (x2 - x1) * 1.2)) return null;
-    slopes.push([x1, y1, x2, y2]);
+    if (!Number.isInteger(st) || st < 0 || st >= GAME_DATA.styles.length) return null;
+    slopes.push(st > 0 ? [x1, y1, x2, y2, st] : [x1, y1, x2, y2]);
   }
   const pads = [];
   for (const p of (Array.isArray(data.pads) ? data.pads : [])) {
@@ -134,20 +139,24 @@ function goLobby(room) {
 
 function startRound(room) {
   room.phase = 'playing';
-  room.phaseEnd = Date.now() + room.time * 1000;
-  for (const id in room.players) {
-    const s = spawnPoint();
-    room.players[id].x = s.x;
-    room.players[id].y = s.y;
-  }
+  room.startAt = Date.now() + COUNTDOWN;
+  room.phaseEnd = room.startAt + room.time * 1000;
+  // everybody starts in a small group, side by side
+  const ids = Object.keys(room.players);
+  const baseX = 250 + Math.random() * (GAME_DATA.width - 500);
+  ids.forEach((id, i) => {
+    room.players[id].x = baseX + (i - (ids.length - 1) / 2) * 45;
+    room.players[id].y = GAME_DATA.spawnY;
+  });
   room.itId = randomPlayerId(room);
-  room.immuneUntil = Date.now() + TAG_COOLDOWN;
+  room.immuneUntil = room.startAt + START_GRACE;
   io.to(room.code).emit('roundStart', {
     map: room.map,
     custom: room.customMap ? { platforms: room.customMap.platforms, slopes: room.customMap.slopes, pads: room.customMap.pads, portals: room.customMap.portals, world: room.customMap.world } : null,
     players: room.players,
     itId: room.itId,
     immune: TAG_COOLDOWN,
+    countdown: COUNTDOWN,
   });
 }
 
@@ -230,7 +239,7 @@ setInterval(() => {
     if (room.phase !== 'lobby') {
       io.to(code).emit('state', {
         phase: room.phase,
-        timeLeft: Math.max(0, room.phaseEnd - now),
+        timeLeft: Math.max(0, room.phaseEnd - Math.max(now, room.startAt || 0)),
       });
     }
   }
@@ -332,6 +341,18 @@ io.on('connection', (socket) => {
     if (!room || room.hostId !== socket.id || room.phase !== 'results') return;
     if (Object.keys(room.players).length < MIN_PLAYERS) return;
     startRound(room);
+  });
+
+  // A player shows an emote above their head. Everyone in the lobby gets it.
+  socket.on('emote', (n) => {
+    const room = rooms[socket.roomCode];
+    if (!room || !room.players[socket.id] || room.phase === 'lobby') return;
+    const e = Number(n);
+    if (!Number.isInteger(e) || e < 0 || e >= EMOTE_COUNT) return;
+    const now = Date.now();
+    if (socket.lastEmote && now - socket.lastEmote < EMOTE_GAP) return;
+    socket.lastEmote = now;
+    io.to(room.code).emit('emote', { id: socket.id, e });
   });
 
   socket.on('leaveLobby', () => removePlayer(socket));

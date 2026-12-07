@@ -292,7 +292,7 @@
         tool = t; sel = null; mode = null; pending = null;
         document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
         $('toolHint').textContent = HINTS[t] + (free ? ' (Free mode: no limits.)' : '');
-        $('styleRow').classList.toggle('hidden', t !== 'plat');
+        $('styleRow').classList.toggle('hidden', t !== 'plat' && t !== 'slope');
         $('msg').textContent = '';
         draw();
       }
@@ -307,6 +307,7 @@
         b.addEventListener('click', () => {
           curStyle = i;
           if (sel && sel.t === 'p') { plats[sel.i].s = i; save(); }
+          if (sel && sel.t === 's') { slopes[sel.i].s = i; save(); }
           markStyles(); draw(); b.blur();
         });
         $('styleRow').appendChild(b);
@@ -334,7 +335,7 @@
         else if (v >= 0) {
           const m = GAME_DATA.maps[v];
           plats = m.platforms.map(([x, y, w, h, s]) => ({ x, y, w, h, s: s || 0 }));
-          slopes = (m.slopes || []).map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
+          slopes = (m.slopes || []).map(([x1, y1, x2, y2, s]) => ({ x1, y1, x2, y2, s: s || 0 }));
           pads = (m.pads || []).map(([x, y]) => ({ x, y }));
           portals = (m.portals || []).map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
           world = LOOK_KIND[m.world] ? m.world : 'meadow';
@@ -434,7 +435,7 @@
           else if (s && dist(p, s.x2, s.y2) <= 16) mode = 's2';
           else {
             const i = hitSlope(p);
-            if (i >= 0) { sel = { t: 's', i }; mode = 'smove'; drag = { px: p.x, py: p.y, o: Object.assign({}, slopes[i]) }; }
+            if (i >= 0) { sel = { t: 's', i }; mode = 'smove'; curStyle = slopes[i].s || 0; markStyles(); drag = { px: p.x, py: p.y, o: Object.assign({}, slopes[i]) }; }
             else { sel = null; mode = 'snew'; drag = { sx: snap(p.x), sy: snap(p.y), cx: snap(p.x), cy: snap(p.y) }; }
           }
         } else if (tool === 'pad') {
@@ -534,7 +535,7 @@
             if (bx - ax < minW() || (!free && Math.abs(by - ay) < 10)) $('msg').textContent = 'Drag at least 20 across and 10 up or down to make a slope.';
             else if (!free && Math.abs(by - ay) > (bx - ax) * 1.2) $('msg').textContent = 'That slope is too steep. Make it longer sideways.';
             else if (!free && slopes.length >= 20) $('msg').textContent = 'You can have up to 20 slopes (Free mode has no limit).';
-            else { slopes.push({ x1: ax, y1: ay, x2: bx, y2: by }); sel = { t: 's', i: slopes.length - 1 }; }
+            else { slopes.push({ x1: ax, y1: ay, x2: bx, y2: by, s: curStyle }); sel = { t: 's', i: slopes.length - 1 }; }
           }
         }
         mode = null; drag = null;
@@ -975,7 +976,7 @@
           const dx = s.x2 - s.x1, dy = s.y2 - s.y1, len = Math.hypot(dx, dy);
           g.save();
           g.translate(s.x1, s.y1); g.rotate(Math.atan2(dy, dx));
-          g.fillStyle = pattern(kindOf(0), 16); g.fillRect(0, 0, len, 16);
+          g.fillStyle = pattern(kindOf(s.s || 0), 16); g.fillRect(0, 0, len, 16);
           g.restore();
           flagBox('s' + i, Math.min(s.x1, s.x2), Math.min(s.y1, s.y2), Math.abs(dx), Math.abs(dy) + 16);
           if (sel && sel.t === 's' && sel.i === i && !test) {
@@ -1053,7 +1054,7 @@
       $('makeBtn').addEventListener('click', () => {
         $('text').value = "{\n  name: '" + cleanName() + "',\n  world: '" + world + "',\n  platforms: [\n" +
           plats.map((q) => '    [' + platArr(q).join(', ') + '],').join('\n') + '\n  ],\n' +
-          '  slopes: [\n' + slopes.map((s) => '    [' + [s.x1, s.y1, s.x2, s.y2].map(R).join(', ') + '],').join('\n') + '\n  ],\n' +
+          '  slopes: [\n' + slopes.map((s) => '    [' + [s.x1, s.y1, s.x2, s.y2].concat(s.s > 0 ? [s.s] : []).map(R).join(', ') + '],').join('\n') + '\n  ],\n' +
           '  pads: [\n' + pads.map((d) => '    [' + [d.x, d.y].map(R).join(', ') + '],').join('\n') + '\n  ],\n' +
           '  portals: [\n' + portals.map((p) => '    [' + [p.x1, p.y1, p.x2, p.y2].map(R).join(', ') + '],').join('\n') + '\n  ],\n},';
       });
@@ -1082,7 +1083,7 @@
         const plist = numLists(platText !== null ? platText : s, 4, 5).slice(0, free ? 300 : 40);
         if (!plist.length) { $('msg').textContent = 'No platforms found in that text.'; return; }
         plats = plist.map(([x, y, w, h, st]) => ({ x, y, w, h, s: st || 0 }));
-        slopes = numLists(section(s, 'slopes'), 4).slice(0, free ? 100 : 20).map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
+        slopes = numLists(section(s, 'slopes'), 4, 5).slice(0, free ? 100 : 20).map(([x1, y1, x2, y2, st]) => ({ x1, y1, x2, y2, s: st || 0 }));
         pads = numLists(section(s, 'pads'), 2).slice(0, free ? 60 : 10).map(([x, y]) => ({ x, y }));
         portals = numLists(section(s, 'portals'), 4).slice(0, free ? 16 : 4).map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
         const nm = /name:\s*'([^']*)'/.exec(s);
@@ -1112,7 +1113,7 @@
           world,
           free,
           platforms: plats.map(platArr),
-          slopes: slopes.map((s) => [R(s.x1), R(s.y1), R(s.x2), R(s.y2)]),
+          slopes: slopes.map((s) => [R(s.x1), R(s.y1), R(s.x2), R(s.y2)].concat(s.s > 0 ? [s.s] : [])),
           pads: pads.map((d) => [R(d.x), R(d.y)]),
           portals: portals.map((p) => [R(p.x1), R(p.y1), R(p.x2), R(p.y2)]),
         });

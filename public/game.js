@@ -7,6 +7,7 @@ let wasd;
 let itId = null;
 let immuneEnd = 0;
 let gameState = { phase: 'lobby', timeLeft: 0 };
+let countEnd = 0;   // when the 3-2-1 countdown ends (browser clock)
 let results = null;
 let gameScene = null;       // the Phaser scene (exists after the first round starts)
 let phaserGame = null;
@@ -25,6 +26,10 @@ const VIEW_TOP = -240;              // when fully zoomed out, we see this much s
 const VIEW_BOTTOM = GAME_H + 20;
 const VIEW_H = VIEW_BOTTOM - VIEW_TOP;
 const RUN_SPEED = 250;
+const INTERP_MS = 100;       // other players are shown this many ms in the past (smoother)
+const SEND_MS = 33;          // send my position at most this often (about 30 times a second)
+const EMOTE_COUNT = 11;      // emotes 0 to 10 (pictures are drawn in makeEmoteTextures)
+const EMOTE_GAP = 800;       // ms between two emotes from me
 
 // Camera: zooms in when players are close, zooms out when they are far apart
 const CAM_PAD_X = 300;       // extra space shown around the players (sideways)
@@ -34,6 +39,16 @@ const WALL_SHOW = 70;        // how much of the side walls the camera shows past
 const FEET_OFFSET = 23;      // distance from the sprite centre down to the feet
 const PUFF_POOL = 30;        // max dust puffs on screen at once
 const BODY_H = 34;           // height of the player's body
+// Eye spots for each picture of the character: [forward, down] for eye 1, then eye 2.
+// Order of pictures: idle, run 1, run 2, run 3, run 4, jump
+const EYE_SPOTS = [
+  [[5, 13], [29, 13]],
+  [[5, 14], [30, 14]],
+  [[5, 12], [30, 12]],
+  [[5, 13], [29, 12]],
+  [[6, 12], [30, 12]],
+  [[4, 8], [29, 8]],
+];
 const PAD_VY = -860;         // how hard a jump pad throws you up
 const PORTAL_COLORS = [0xff8a3c, 0x3fd8f0, 0xff5ac8, 0x7dff7a];   // one color per portal pair
 
@@ -125,9 +140,26 @@ const settings = {
 // The Scene setting only changes the green (meadow) maps
 if (!['afternoon', 'sunset', 'night'].includes(settings.scene)) settings.scene = 'afternoon';
 if (!['arrows', 'wasd', 'both'].includes(settings.keys)) settings.keys = 'both';
-function keyLeft() { return (settings.keys !== 'wasd' && cursors.left.isDown) || (settings.keys !== 'arrows' && wasd.left.isDown); }
-function keyRight() { return (settings.keys !== 'wasd' && cursors.right.isDown) || (settings.keys !== 'arrows' && wasd.right.isDown); }
-function keyJump() { return jumpKey.isDown || (settings.keys !== 'wasd' && cursors.up.isDown) || (settings.keys !== 'arrows' && wasd.up.isDown); }
+const touch = { left: false, right: false, jump: false };
+function keyLeft() { return touch.left || (settings.keys !== 'wasd' && cursors.left.isDown) || (settings.keys !== 'arrows' && wasd.left.isDown); }
+function keyRight() { return touch.right || (settings.keys !== 'wasd' && cursors.right.isDown) || (settings.keys !== 'arrows' && wasd.right.isDown); }
+function keyJump() { return touch.jump || jumpKey.isDown || (settings.keys !== 'wasd' && cursors.up.isDown) || (settings.keys !== 'arrows' && wasd.up.isDown); }
+
+// On-screen buttons: each finger works on its own, so you can run and jump together
+const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+[['tLeft', 'left'], ['tRight', 'right'], ['tJump', 'jump']].forEach(([id, name]) => {
+  const el = document.getElementById(id);
+  const set = (v) => { touch[name] = v; el.classList.toggle('down', v); };
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); set(true); });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => el.addEventListener(ev, () => set(false)));
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+});
+// Fullscreen button in Settings (touch devices only, and only if the browser allows it)
+if (isTouchDevice && document.documentElement.requestFullscreen) $('fsRow').style.display = 'flex';
+$('fsBtn').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+});
 Sfx.setMusic(settings.music === 'on');
 Sfx.setSfx(settings.sfx === 'on');
 
@@ -144,7 +176,9 @@ function themeKeyFor(index, custom) {
 // =====================================================================
 const hud = (() => {
   const css = document.createElement('style');
-  css.textContent = '@keyframes tagPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}';
+  css.textContent = '@keyframes tagPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}' +
+    '@keyframes tagPopA{0%{transform:scale(1.8);opacity:0}25%{opacity:1}100%{transform:scale(1);opacity:1}}' +
+    '@keyframes tagPopB{0%{transform:scale(1.8);opacity:0}25%{opacity:1}100%{transform:scale(1);opacity:1}}';
   document.head.appendChild(css);
 
   const wrap = document.createElement('div');
@@ -168,9 +202,13 @@ const hud = (() => {
   wrap.appendChild(status);
   wrap.appendChild(timer);
   wrap.appendChild(center);
+  const count = document.createElement('div');
+  count.style.cssText = 'position:absolute;top:28%;left:0;right:0;text-align:center;display:none;color:#fff;' +
+    'font:italic 900 clamp(110px,22vw,260px)/1 "Arial Black",Impact,"Trebuchet MS",sans-serif;';
+  wrap.appendChild(count);
   document.body.appendChild(wrap);
 
-  return { wrap, status, timer, center };
+  return { wrap, status, timer, center, count };
 })();
 
 // Only touch the page when something actually changed
@@ -179,6 +217,17 @@ function setColor(el, c) { if (el._c !== c) { el._c = c; el.style.color = c; } }
 function setBg(el, c) { if (el._b !== c) { el._b = c; el.style.background = c; } }
 function setAnim(el, a) { if (el._a !== a) { el._a = a; el.style.animation = a; } }
 function setShown(el, shown) { if (el._s !== shown) { el._s = shown; el.style.display = shown ? 'block' : 'none'; } }
+// Countdown colors: [inner outline, outer outline] for 3, 2, 1 and GO
+const COUNT_COLORS = { 3: ['#ff3d6e', '#ffd23f'], 2: ['#19b3a6', '#7b5cff'], 1: ['#7dff7a', '#3fd8f0'], 0: ['#ff7a3c', '#ffd23f'] };
+function ringShadow(color, r) {
+  const out = [];
+  for (let a = 0; a < 16; a++) out.push((Math.cos(a * Math.PI / 8) * r).toFixed(1) + 'px ' + (Math.sin(a * Math.PI / 8) * r).toFixed(1) + 'px 0 ' + color);
+  return out.join(',');
+}
+function countShadow(n) {
+  const c = COUNT_COLORS[n];
+  return ringShadow(c[0], 6) + ',' + ringShadow(c[1], 13) + ',10px 16px 0 rgba(15,25,90,0.55)';
+}
 
 // Buttons that stay focused would react to the Space bar, so let go of them
 document.addEventListener('click', (e) => { if (e.target && e.target.blur) e.target.blur(); });
@@ -225,6 +274,10 @@ function showScreen(name) {
   $('menu').classList.toggle('hidden', name === 'game');
   $('gearBtn').style.display = name === 'game' ? 'block' : 'none';
   hud.wrap.style.display = name === 'game' ? 'block' : 'none';
+  $('touchUI').classList.toggle('show', name === 'game' && isTouchDevice);
+  if (name !== 'game') { touch.left = touch.right = touch.jump = false; }
+  $('emoteBtn').style.display = name === 'game' && isTouchDevice ? 'block' : 'none';
+  if (name !== 'game') closeEmoteWheel();
   ['title', 'join', 'lobby'].forEach((s) => {
     $('screen-' + s).classList.toggle('show', s === name);
   });
@@ -602,6 +655,13 @@ function makeGameTextures(scene) {
     g.fillStyle(0xaab4cc, 1); g.fillRect(13, 22, 3, 28); g.fillTriangle(13, 50, 16, 50, 12, 61);
   });
 
+    // Red glowing eye (for whoever is IT)
+  mk(scene, 'redEye', 10, 10, (g) => {
+    g.fillStyle(0xff0000, 0.3); g.fillCircle(5, 5, 5);
+    g.fillStyle(0xff2a2a, 1); g.fillCircle(5, 5, 3);
+    g.fillStyle(0xffb0b0, 1); g.fillCircle(4, 4, 1);
+  });
+
   // Arrow that floats above your own character
   mk(scene, 'arrow', 20, 16, (g) => {
     g.fillStyle(0x000000, 0.35); g.fillTriangle(1, 1, 19, 1, 10, 15);
@@ -853,7 +913,226 @@ function makeSceneryTextures(scene) {
   makeBackgroundTextures(scene);
   makeGameTextures(scene);
   makeDecoTextures(scene);
+  makeEmoteTextures(scene);
 }
+
+// =====================================================================
+//  Emote pictures (72 x 78, a round speech bubble with a picture inside)
+// =====================================================================
+function emoteStar(g, cx, cy, ro, ri, n, rot) {
+  g.beginPath();
+  for (let i = 0; i < n * 2; i++) {
+    const r = i % 2 ? ri : ro, a = rot + (i * Math.PI) / n;
+    const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r;
+    if (i) g.lineTo(px, py); else g.moveTo(px, py);
+  }
+  g.closePath(); g.fillPath();
+}
+function emoteFace(g, fill, edge) {
+  g.fillStyle(edge, 1); g.fillCircle(36, 36, 24);
+  g.fillStyle(fill, 1); g.fillCircle(36, 36, 22);
+}
+function makeEmoteTextures(scene) {
+  const UP = Math.PI * 1.15, UP2 = Math.PI * 1.85;
+  const draws = [
+    // 0 Laugh
+    (g) => {
+      emoteFace(g, 0xffd23f, 0xe0a800);
+      g.lineStyle(3, 0x5a3a00, 1);
+      g.beginPath(); g.arc(27, 33, 5, Math.PI, 0, false); g.strokePath();
+      g.beginPath(); g.arc(45, 33, 5, Math.PI, 0, false); g.strokePath();
+      g.fillStyle(0x7a2a1a, 1); g.beginPath(); g.arc(36, 39, 12, 0, Math.PI, false); g.closePath(); g.fillPath();
+      g.fillStyle(0xff7a8a, 1); g.fillEllipse(36, 48, 12, 6);
+    },
+    // 1 Angry
+    (g) => {
+      emoteFace(g, 0xff5a4a, 0xc22a1f);
+      g.lineStyle(4, 0x3a0a0a, 1);
+      g.lineBetween(21, 28, 32, 33); g.lineBetween(51, 28, 40, 33);
+      g.fillStyle(0x3a0a0a, 1); g.fillCircle(29, 38, 3); g.fillCircle(43, 38, 3);
+      g.lineStyle(3, 0x3a0a0a, 1);
+      g.beginPath(); g.arc(36, 53, 9, UP, UP2, false); g.strokePath();
+      g.fillStyle(0xb8c0d8, 1);
+      g.fillCircle(12, 20, 4); g.fillCircle(8, 26, 3); g.fillCircle(60, 20, 4); g.fillCircle(64, 26, 3);
+    },
+    // 2 Sweat
+    (g) => {
+      emoteFace(g, 0xffe9c2, 0xe0b878);
+      g.fillStyle(0xffffff, 1); g.fillCircle(28, 34, 6); g.fillCircle(44, 34, 6);
+      g.lineStyle(2, 0x5a4a30, 1); g.strokeCircle(28, 34, 6); g.strokeCircle(44, 34, 6);
+      g.fillStyle(0x2a2f55, 1); g.fillCircle(28, 35, 2.5); g.fillCircle(44, 35, 2.5);
+      g.lineStyle(3, 0x5a4a30, 1);
+      g.beginPath(); g.moveTo(27, 50); g.lineTo(31, 47); g.lineTo(36, 50); g.lineTo(41, 47); g.lineTo(45, 50); g.strokePath();
+      g.fillStyle(0x4fb4ff, 1); g.fillTriangle(56, 12, 51, 23, 61, 23); g.fillCircle(56, 25, 5.5);
+      g.fillStyle(0xffffff, 0.8); g.fillCircle(54, 25, 1.6);
+    },
+    // 3 Thumbs up
+    (g) => {
+      g.fillStyle(0x3f9bff, 1); g.fillRoundedRect(14, 36, 9, 22, 3);
+      g.fillStyle(0xffc83a, 1); g.fillRoundedRect(24, 36, 28, 22, 6); g.fillRoundedRect(27, 17, 10, 24, 5);
+      g.fillStyle(0xffe27a, 1); g.fillRect(29, 20, 3, 14);
+      g.lineStyle(2, 0xc98a00, 1);
+      g.lineBetween(40, 42, 51, 42); g.lineBetween(40, 47, 51, 47); g.lineBetween(40, 52, 51, 52);
+    },
+    // 4 Star eyes
+    (g) => {
+      emoteFace(g, 0xffd23f, 0xe0a800);
+      g.fillStyle(0xff7a00, 1);
+      emoteStar(g, 27, 32, 8, 3.5, 5, -Math.PI / 2); emoteStar(g, 45, 32, 8, 3.5, 5, -Math.PI / 2);
+      g.fillStyle(0x7a2a1a, 1); g.beginPath(); g.arc(36, 40, 10, 0, Math.PI, false); g.closePath(); g.fillPath();
+      g.fillStyle(0xff7a8a, 1); g.fillEllipse(36, 48, 9, 5);
+      g.fillStyle(0xffb300, 1);
+      emoteStar(g, 56, 16, 4, 1.5, 4, 0); emoteStar(g, 15, 18, 4, 1.5, 4, 0);
+    },
+    // 5 Skull
+    (g) => {
+      g.fillStyle(0x2a2f55, 1); g.fillCircle(36, 36, 25);
+      g.fillStyle(0xffffff, 1); g.fillCircle(36, 32, 15); g.fillRoundedRect(27, 38, 18, 14, 3);
+      g.fillStyle(0x2a2f55, 1); g.fillCircle(30, 33, 4.5); g.fillCircle(42, 33, 4.5);
+      g.fillTriangle(36, 38, 33, 43, 39, 43);
+      g.lineStyle(1.5, 0x2a2f55, 1);
+      g.lineBetween(31, 47, 31, 52); g.lineBetween(36, 47, 36, 52); g.lineBetween(41, 47, 41, 52);
+    },
+    // 6 Cool
+    (g) => {
+      emoteFace(g, 0xffd23f, 0xe0a800);
+      g.fillStyle(0x15182e, 1);
+      g.fillRoundedRect(14, 28, 20, 12, 4); g.fillRoundedRect(38, 28, 20, 12, 4); g.fillRect(33, 30, 6, 3);
+      g.fillStyle(0xffffff, 0.6); g.fillRect(17, 30, 6, 2); g.fillRect(41, 30, 6, 2);
+      g.lineStyle(3, 0x5a3a00, 1);
+      g.beginPath(); g.moveTo(28, 48); g.lineTo(40, 50); g.lineTo(46, 45); g.strokePath();
+    },
+    // 7 Fire
+    (g) => {
+      g.fillStyle(0xff7a1a, 1);
+      g.fillCircle(36, 44, 16); g.fillTriangle(22, 40, 36, 6, 50, 40);
+      g.fillTriangle(20, 42, 26, 22, 34, 40); g.fillTriangle(38, 40, 48, 20, 52, 42);
+      g.fillStyle(0xffc83a, 1); g.fillCircle(36, 47, 10); g.fillTriangle(28, 44, 36, 22, 44, 44);
+      g.fillStyle(0xfff3b0, 1); g.fillCircle(36, 50, 5);
+    },
+    // 8 Cry
+    (g) => {
+      emoteFace(g, 0x8fc8ff, 0x5fa6e8);
+      g.lineStyle(3, 0x1d3a7a, 1);
+      g.lineBetween(21, 29, 32, 24); g.lineBetween(51, 29, 40, 24);
+      g.fillStyle(0x1d3a7a, 1); g.fillEllipse(28, 35, 6, 8); g.fillEllipse(44, 35, 6, 8);
+      g.fillStyle(0xffffff, 1); g.fillCircle(27, 33, 1.5); g.fillCircle(43, 33, 1.5);
+      g.fillStyle(0x2f80ff, 1); g.fillRect(26, 40, 4, 12); g.fillCircle(28, 52, 3.5); g.fillRect(42, 40, 4, 12); g.fillCircle(44, 52, 3.5);
+      g.lineStyle(3, 0x1d3a7a, 1);
+      g.beginPath(); g.arc(36, 56, 8, UP, UP2, false); g.strokePath();
+    },
+    // 9 Sneaky
+    (g) => {
+      emoteFace(g, 0xffd23f, 0xe0a800);
+      g.fillStyle(0xffffff, 1); g.fillEllipse(27, 35, 13, 9); g.fillEllipse(45, 35, 13, 9);
+      g.lineStyle(2, 0x5a3a00, 1); g.strokeEllipse(27, 35, 13, 9); g.strokeEllipse(45, 35, 13, 9);
+      g.fillStyle(0x2a2f55, 1); g.fillCircle(23, 36, 3); g.fillCircle(41, 36, 3);
+      g.fillStyle(0xe0a800, 1); g.fillRect(20, 29, 14, 5); g.fillRect(38, 29, 14, 5);
+      g.lineStyle(3, 0x5a3a00, 1);
+      g.lineBetween(19, 26, 34, 28); g.lineBetween(38, 28, 53, 26);
+      g.beginPath(); g.moveTo(29, 48); g.lineTo(41, 47); g.lineTo(46, 43); g.strokePath();
+    },
+    // 10 Ninja star
+    (g) => {
+      g.fillStyle(0x6f7a99, 1); emoteStar(g, 36, 36, 29, 9, 4, -Math.PI / 2);
+      g.fillStyle(0xaab3cf, 1); emoteStar(g, 36, 36, 25, 6, 4, -Math.PI / 2);
+      g.fillStyle(0x2a2f55, 1); g.fillCircle(36, 36, 6);
+      g.fillStyle(0xffffff, 1); g.fillCircle(36, 36, 3);
+    },
+  ];
+  draws.forEach((fn, i) => mk(scene, 'emote' + i, 72, 78, (g) => {
+    g.fillStyle(0x1b2250, 1); g.fillCircle(36, 36, 35); g.fillTriangle(26, 62, 46, 62, 36, 77);
+    g.fillStyle(0xffffff, 1); g.fillCircle(36, 36, 32); g.fillTriangle(29, 61, 43, 61, 36, 72);
+    fn(g);
+  }));
+
+  // Small white pieces the character emotes use (tinted when shown)
+  mk(scene, 'emDrop', 10, 14, (g) => {
+    g.fillStyle(0xffffff, 1); g.fillTriangle(5, 0, 0, 9, 10, 9); g.fillCircle(5, 9, 5);
+  });
+  mk(scene, 'emFlame', 18, 26, (g) => {
+    g.fillStyle(0xffffff, 1); g.fillTriangle(9, 0, 0, 18, 18, 18); g.fillCircle(9, 18, 9);
+  });
+  mk(scene, 'emGlove', 30, 34, (g) => {
+    g.fillStyle(0x2d3a63, 1); g.fillRoundedRect(4, 14, 22, 18, 5); g.fillRoundedRect(9, 1, 8, 18, 4);
+    g.lineStyle(2, 0x8aa0e8, 1); g.strokeRoundedRect(4, 14, 22, 18, 5); g.strokeRoundedRect(9, 1, 8, 18, 4);
+    g.fillStyle(0x2d3a63, 1); g.fillRect(10, 15, 6, 6);
+    g.fillStyle(0xff5252, 1); g.fillRect(2, 29, 26, 5);
+    g.lineStyle(2, 0x6f86d0, 1); g.lineBetween(18, 21, 24, 21); g.lineBetween(18, 25, 24, 25);
+  });
+  mk(scene, 'emStarEye', 16, 16, (g) => {
+    g.fillStyle(0xffb300, 1); emoteStar(g, 8, 8, 8, 3.4, 5, -Math.PI / 2);
+    g.fillStyle(0xfff3a0, 1); emoteStar(g, 8, 8, 4, 1.8, 5, -Math.PI / 2);
+  });
+  mk(scene, 'emX', 14, 14, (g) => {
+    g.lineStyle(3, 0x2a1020, 1); g.lineBetween(2, 2, 12, 12); g.lineBetween(12, 2, 2, 12);
+  });
+  mk(scene, 'emShades', 44, 16, (g) => {
+    g.fillStyle(0x0d1020, 1); g.fillRoundedRect(0, 2, 19, 12, 4); g.fillRoundedRect(25, 2, 19, 12, 4); g.fillRect(18, 5, 8, 3);
+    g.fillStyle(0xffffff, 0.55); g.fillRect(3, 4, 6, 2); g.fillRect(28, 4, 6, 2);
+  });
+  mk(scene, 'emShuriken', 30, 30, (g) => {
+    g.fillStyle(0x6f7a99, 1); emoteStar(g, 15, 15, 15, 4.5, 4, -Math.PI / 2);
+    g.fillStyle(0xaab3cf, 1); emoteStar(g, 15, 15, 12, 3.5, 4, -Math.PI / 2);
+    g.fillStyle(0x2a2f55, 1); g.fillCircle(15, 15, 3);
+  });
+}
+
+// =====================================================================
+//  What the CHARACTER does for each emote (same order as the wheel)
+//  dur = how long (ms). pose(t, dir) = how the body moves (t in seconds, dir 1 = facing right):
+//    x, y = shift, r = turn (radians), sx, sy = stretch, a = see-through. tint = body color.
+//  emit(c) = flying bits (called every "gap" ms). place(c) = things stuck to the body.
+// =====================================================================
+const rnd1 = () => Math.random() - 0.5;
+const EMOTE_DEFS = [
+  // 0 Laugh: bounces and shakes with laughter
+  { dur: 1800, gap: 150,
+    pose: (t) => ({ y: -Math.abs(Math.sin(t * 13)) * 8, r: Math.sin(t * 13) * 0.14, sy: 1 + Math.sin(t * 26) * 0.05 }),
+    emit: (c) => c.fx('spark', c.cx + rnd1() * 30, c.top, { vx: rnd1() * 160, vy: -90 - Math.random() * 60, g: 200, life: 600, s0: 0.8, s1: 0.2, tint: 0xffe27a, add: true }) },
+  // 1 Angry: shakes, turns red, steam from the head
+  { dur: 1800, gap: 130, tint: 0xff5a4a,
+    pose: (t) => ({ x: Math.sin(t * 55) * 3, r: Math.sin(t * 41) * 0.05, sy: 1 + Math.sin(t * 30) * 0.03 }),
+    emit: (c) => { const side = Math.random() < 0.5 ? -1 : 1; c.fx('puff', c.cx + side * 10, c.top + 2, { vx: side * 30, vy: -60, life: 700, s0: 0.35, s1: 0.8, tint: 0xe8e8f0, a0: 0.8 }); } },
+  // 2 Sweat: trembles, drops of sweat run off the head
+  { dur: 2000, gap: 220, tint: 0xdde8ff,
+    pose: (t) => ({ x: Math.sin(t * 45) * 1.4, sy: 1 + Math.sin(t * 9) * 0.02 }),
+    emit: (c) => c.fx('emDrop', c.cx + rnd1() * 16, c.top + 4, { vy: 10, g: 380, life: 700, s0: 0.7, s1: 0.7, tint: 0x4fb4ff }) },
+  // 3 Thumbs up: happy hops and a thumbs-up glove pops out in front
+  { dur: 1800, overlay: ['emGlove'],
+    pose: (t) => ({ y: -Math.abs(Math.sin(t * 7)) * 5 }),
+    place: (c) => { c.ov[0].setPosition(c.cx + c.dir * 26, c.cy - 3 - Math.abs(Math.sin(c.t * 7)) * 3).setFlipX(c.dir < 0).setScale(0.9 * c.env * (1 + 0.1 * Math.sin(c.t * 14))); } },
+  // 4 Star eyes: wiggles with stars for eyes and sparkles around
+  { dur: 2000, gap: 120, overlay: ['emStarEye', 'emStarEye'],
+    pose: (t) => ({ y: -Math.abs(Math.sin(t * 8)) * 5, r: Math.sin(t * 8) * 0.07 }),
+    place: (c) => { for (let k = 0; k < 2; k++) { const e = c.eye(k); c.ov[k].setPosition(e.x, e.y).setScale(0.55 * Math.min(1, c.env * 2) * (1 + 0.2 * Math.sin(c.t * 14 + k))).setRotation(c.t * 3); } },
+    emit: (c) => c.fx('spark', c.cx + rnd1() * 50, c.cy - 5 + rnd1() * 50, { vy: -40, life: 500, s0: 0.9, s1: 0.2, tint: 0xffd23f, add: true }) },
+  // 5 Skull: falls over backwards and plays dead with X eyes
+  { dur: 2400, gap: 500, tint: 0x9aa3b8, overlay: ['emX', 'emX'],
+    pose: (t, dir) => { const k = Math.min(1, t / 0.3); return { r: -dir * 1.5 * k * k }; },
+    place: (c) => { for (let k = 0; k < 2; k++) { const e = c.eye(k); c.ov[k].setPosition(e.x, e.y).setRotation(c.p.rotation).setScale(0.6 * Math.min(1, c.env * 3)); } },
+    emit: (c) => { if (c.t > 0.4) c.fx('puff', c.cx, c.cy - 15, { vy: -50, life: 900, s0: 0.3, s1: 0.7, tint: 0xdfe6ff, a0: 0.7 }); } },
+  // 6 Cool: leans back with sunglasses, a shine now and then
+  { dur: 2200, gap: 900, overlay: ['emShades'],
+    pose: (t, dir) => ({ r: -dir * 0.12, y: Math.sin(t * 3) }),
+    place: (c) => { const a = c.eye(0), b = c.eye(1); c.ov[0].setPosition((a.x + b.x) / 2, (a.y + b.y) / 2).setRotation(c.p.rotation).setScale(0.52 * Math.min(1, c.env * 4)); },
+    emit: (c) => { const a = c.eye(0), b = c.eye(1); c.fx('spark', (a.x + b.x) / 2 + c.dir * 3, (a.y + b.y) / 2 - 3, { life: 380, s0: 1.2, s1: 0.2, tint: 0xffffff, add: true, depth: 8 }); } },
+  // 7 Fire: hops while flames burn around the body
+  { dur: 2200, gap: 45, tint: 0xffb98a,
+    pose: (t) => ({ y: -Math.abs(Math.sin(t * 9)) * 4 }),
+    emit: (c) => { for (let i = 0; i < 2; i++) c.fx('emFlame', c.cx + rnd1() * 30, c.cy + 12 - Math.random() * 8, { vx: rnd1() * 30, vy: -90 - Math.random() * 70, life: 520, s0: 0.9, s1: 0.2, tint: Math.random() < 0.5 ? 0xff7a1a : 0xffd23f, add: true, a0: 0.9 }); } },
+  // 8 Cry: sobs, bows forward, tears run from the eyes
+  { dur: 2400, gap: 80, tint: 0xb0c8ff,
+    pose: (t, dir) => ({ y: Math.sin(t * 15) * 1.5, r: dir * 0.1, sy: 1 - 0.03 * (1 + Math.sin(t * 15)) }),
+    emit: (c) => { for (let k = 0; k < 2; k++) { const e = c.eye(k); c.fx('emDrop', e.x, e.y + 2, { vx: c.dir * Math.random() * 20, vy: 20, g: 420, life: 650, s0: 0.6, s1: 0.6, tint: 0x4fb4ff }); } } },
+  // 9 Sneaky: crouches low, almost see-through, creeps side to side
+  { dur: 2000,
+    pose: (t, dir) => ({ sy: 0.72, sx: 1.12, r: dir * 0.15, x: Math.sin(t * 3.5) * 3, a: 0.4 }) },
+  // 10 Ninja star: spins in the air and throws a star ahead
+  { dur: 1400, center: true,
+    pose: (t, dir) => { const k = Math.min(1, t / 0.5); return { r: t < 0.5 ? dir * k * Math.PI * 2 : 0, y: -Math.sin(k * Math.PI) * 28 }; },
+    emit: (c) => { if (c.age > 420 && !c.em.done) { c.em.done = true; c.fx('emShuriken', c.cx + c.dir * 14, c.cy, { vx: c.dir * 520, vy: -10, life: 650, s0: 0.9, s1: 0.9, spin: c.dir * 30 }); } } },
+];
 
 // =====================================================================
 //  The game scene
@@ -894,7 +1173,10 @@ class MainScene extends Phaser.Scene {
     // The play area is 1600 x 900, with a very tall empty sky above it
     this.physics.world.setBounds(0, -SKY_H, GAME_W, GAME_H + SKY_H);
 
+    this.emotes = {};   // emotes being played: player id -> { e, t0, perf, ov, last }
+    this.fx = [];       // little flying pieces made by emotes (drops, flames, stars...)
     makeSceneryTextures(this);
+    buildEmoteWheel(this);
 
     // ----- Sky (drawn once per theme) -----
     this.skyTex = this.textures.createCanvas('sky', 4, SKY_TOTAL);
@@ -948,12 +1230,16 @@ class MainScene extends Phaser.Scene {
     this.puffIdx = 0;
 
     // The sword on the back of whoever is IT (drawn behind the character)
-    this.sword = this.add.image(0, 0, 'sword')
-      .setOrigin(0.5, 0.5).setDepth(4).setVisible(false);
+    // Red eyes for whoever is IT
+    this.eyes = [0, 1].map(() => this.add.image(0, 0, 'redEye').setDepth(6).setScale(0.7).setVisible(false));
+    this.events.on(Phaser.Scenes.Events.POST_UPDATE, () => { this.placeEmotes(); this.placeEyes(); this.placeSword(); });
+    this.sword = this.add.image(0, 0, 'sword').setDepth(4).setOrigin(0.5, 0.3).setVisible(false);
+    this.glint = this.add.image(0, 0, 'spark').setDepth(6).setBlendMode(Phaser.BlendModes.ADD).setVisible(false);
+    this.swordOwner = null;
+    this.swordPopT = 0;
 
 
-
-
+    this.youArrow = this.add.image(0, 0, 'arrow').setDepth(6).setVisible(false);
     this.input.keyboard.on('keydown-M', () => { Sfx.toggleMute(); });
     this.input.keyboard.on('keydown-F', () => { this.scale.toggleFullscreen(); });
 
@@ -1047,14 +1333,15 @@ class MainScene extends Phaser.Scene {
     for (const [x1, y1, x2, y2] of portalList) { this.reserved.push([x1, y1]); this.reserved.push([x2, y2]); }
 
     // Slopes: a tilted strip. The player code below makes them walkable.
-    slopeList.forEach(([x1, y1, x2, y2]) => {
+    slopeList.forEach(([x1, y1, x2, y2, st]) => {
       // vt = how thick the strip is when measured straight up and down
       this.slopes.push({ x1, y1, x2, y2, vt: 16 * Math.hypot(x2 - x1, y2 - y1) / (x2 - x1) });
       const dx = x2 - x1, dy = y2 - y1;
       const len = Math.hypot(dx, dy);
       const cx = (x1 + x2) / 2 + (-dy / len) * 8;
       const cy = (y1 + y2) / 2 + (dx / len) * 8;
-      const s = this.add.tileSprite(cx, cy, len, 16, 'tile_' + this.themeKey)
+      const kind = st > 0 && GAME_DATA.styles[st] ? GAME_DATA.styles[st] : null;
+      const s = this.add.tileSprite(cx, cy, len, 16, 'tile_' + (kind ? 'k_' + kind : this.themeKey))
         .setRotation(Math.atan2(dy, dx)).setDepth(0);
       this.decor.push(s);
     });
@@ -1249,6 +1536,7 @@ class MainScene extends Phaser.Scene {
     s.dustAt = 0;
     s.tx = p.x;   // where the server says they are; the picture glides there
     s.ty = p.y;
+    s.buf = [];   // recent positions: { t, x, y }
     return s;
   }
 
@@ -1259,6 +1547,7 @@ class MainScene extends Phaser.Scene {
     if (this.meCollider) { this.meCollider.destroy(); this.meCollider = null; }
     if (me) { me.destroy(); me = null; }
     for (const id in others) { others[id].destroy(); delete others[id]; }
+    this.clearEmotes();
     this.portalArmed = true;
     this.onSlope = false;
 
@@ -1283,7 +1572,6 @@ class MainScene extends Phaser.Scene {
     this.last = null;
     this.lastSecs = null;
     this.camSnap = true;
-    Sfx.roundStart();
   }
 
   onPlayerMoved(p) {
@@ -1298,13 +1586,16 @@ class MainScene extends Phaser.Scene {
     s.tilt = hit ? hit.angle * SLOPE_TILT : 0;
     s.movedAt = this.time.now;
     s.runningX = Math.abs(p.x - s.tx) > 0.5;
-    // Big jump (portal): appear there at once. Otherwise glide in update().
-    if (Math.abs(p.x - s.tx) > 150 || Math.abs(p.y - s.ty) > 150) s.setPosition(p.x, p.y);
+    // Big jump (portal): appear there at once and forget the old path
+    if (Math.abs(p.x - s.tx) > 150 || Math.abs(p.y - s.ty) > 150) { s.setPosition(p.x, p.y); s.buf = []; }
+    s.buf.push({ t: performance.now(), x: p.x, y: p.y });
+    if (s.buf.length > 30) s.buf.shift();
     s.tx = p.x;
     s.ty = p.y;
   }
 
   onPlayerLeft(id) {
+    this.endEmote(id);
     if (others[id]) {
       others[id].destroy();
       delete others[id];
@@ -1368,6 +1659,149 @@ class MainScene extends Phaser.Scene {
     }
   }
 
+  // Puts the red eyes on whoever is IT. Runs after physics, so they never lag behind.
+  // ----- Emotes: the character itself acts them out -----
+  // While an emote plays, a copy of the character does the moves and the real one is hidden.
+  showEmote(id, e) {
+    const s = this.spriteFor(id);
+    if (!s || !s.frame || !Number.isInteger(e) || e < 0 || e >= EMOTE_COUNT) return;
+    this.endEmote(id);
+    const d = EMOTE_DEFS[e];
+    const perf = this.add.image(s.x, s.y, 'ninja', Number(s.frame.name)).setScale(CHAR_SCALE).setDepth(5);
+    const ov = (d.overlay || []).map((tex) => this.add.image(0, 0, tex).setDepth(7).setVisible(false));
+    this.emotes[id] = { e, t0: this.time.now, perf, ov, last: -9999, done: false };
+  }
+
+  endEmote(id) {
+    const em = this.emotes[id];
+    if (!em) return;
+    em.perf.destroy();
+    em.ov.forEach((o) => o.destroy());
+    delete this.emotes[id];
+  }
+
+  clearEmotes() {
+    for (const id in this.emotes) this.endEmote(id);
+    for (const f of this.fx) f.img.destroy();
+    this.fx = [];
+  }
+
+  // The picture to use for a player: the acting copy during an emote, otherwise the real one
+  visualFor(id) {
+    const em = this.emotes[id];
+    return em && em.perf.active ? em.perf : this.spriteFor(id);
+  }
+
+  // Where an eye of this character is on screen (same spots as the red eyes)
+  eyeAt(p, k, sx, sy) {
+    const spots = EYE_SPOTS[Number(p.frame.name) % FRAMES_PER_SKIN] || EYE_SPOTS[0];
+    const dir = p.flipX ? -1 : 1;
+    const lx = dir * spots[k][0] * CHAR_SCALE * sx, ly = spots[k][1] * CHAR_SCALE * sy;
+    const cos = Math.cos(p.rotation), sin = Math.sin(p.rotation);
+    return { x: p.x + lx * cos - ly * sin, y: p.y + lx * sin + ly * cos };
+  }
+
+  spawnFx(tex, x, y, o) {
+    if (this.fx.length > 90) return;
+    const img = this.add.image(x, y, tex).setDepth(o.depth || 7);
+    if (o.tint !== undefined) img.setTint(o.tint);
+    if (o.add) img.setBlendMode(Phaser.BlendModes.ADD);
+    this.fx.push({ img, vx: o.vx || 0, vy: o.vy || 0, g: o.g || 0, life: o.life || 600, age: 0,
+      s0: o.s0 || 1, s1: o.s1 === undefined ? (o.s0 || 1) : o.s1, a0: o.a0 === undefined ? 1 : o.a0, spin: o.spin || 0 });
+  }
+
+  updateFx(dt) {
+    for (let i = this.fx.length - 1; i >= 0; i--) {
+      const f = this.fx[i];
+      f.age += dt * 1000;
+      const k = f.age / f.life;
+      if (k >= 1) { f.img.destroy(); this.fx.splice(i, 1); continue; }
+      f.vy += f.g * dt;
+      f.img.x += f.vx * dt;
+      f.img.y += f.vy * dt;
+      f.img.rotation += f.spin * dt;
+      f.img.setScale(f.s0 + (f.s1 - f.s0) * k).setAlpha(f.a0 * (k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4));
+    }
+  }
+
+  // Runs after physics, like the eyes, so the copy never lags behind.
+  placeEmotes() {
+    this.updateFx(Math.min(0.05, this.game.loop.delta / 1000));
+    const t = this.time.now;
+    for (const id in this.emotes) {
+      const em = this.emotes[id], d = EMOTE_DEFS[em.e];
+      const s = this.spriteFor(id);
+      const age = t - em.t0;
+      if (!s || !s.frame || age >= d.dur || currentScreen !== 'game') { this.endEmote(id); continue; }
+
+      const dir = s.flipX ? -1 : 1, sec = age / 1000;
+      const env = Math.max(0, Math.min(1, age / 150, (d.dur - age) / 250));   // eases in and out
+      const P = d.pose(sec, dir);
+      const x = (P.x || 0) * env, y = (P.y || 0) * env, r = (P.r || 0) * env;
+      const sx = 1 + ((P.sx === undefined ? 1 : P.sx) - 1) * env, sy = 1 + ((P.sy === undefined ? 1 : P.sy) - 1) * env;
+      const a = 1 + ((P.a === undefined ? 1 : P.a) - 1) * env;
+
+      // feet stay on the ground when squashing, and turns happen around the feet (or the middle)
+      const piv = d.center ? 0 : FEET_OFFSET;
+      const p = em.perf;
+      p.setPosition(s.x + x + piv * Math.sin(r), s.y + y + FEET_OFFSET * (1 - sy) + piv * (1 - Math.cos(r)))
+        .setRotation(s.rotation + r).setScale(CHAR_SCALE * sx, CHAR_SCALE * sy)
+        .setFlipX(s.flipX).setFrame(Number(s.frame.name)).setAlpha(a);
+      if (d.tint) {
+        const k = env, c = d.tint;
+        const ch = (v) => Math.round(255 + (v - 255) * k);
+        p.setTint((ch((c >> 16) & 255) << 16) | (ch((c >> 8) & 255) << 8) | ch(c & 255));
+      }
+      s.setAlpha(0);   // hide the real one (it is shown again by the next update)
+
+      const c = { em, p, cx: p.x, cy: p.y, top: p.y - 20, dir, age, t: sec, env, ov: em.ov,
+        fx: (tex, fx, fy, o) => this.spawnFx(tex, fx, fy, o),
+        eye: (k) => this.eyeAt(p, k, sx, sy) };
+      if (d.place) { d.place(c); em.ov.forEach((o) => o.setVisible(true)); }
+      if (d.emit && (!d.gap || age - em.last >= d.gap)) { em.last = age; d.emit(c); }
+    }
+  }
+
+  // Puts the sword on the back of whoever is IT, with a little sway. Runs after physics, like the eyes.
+  placeSword() {
+    const s = currentScreen === 'game' && itId ? this.visualFor(itId) : null;
+    if (!s || !s.frame) { this.sword.setVisible(false); this.glint.setVisible(false); return; }
+    const t = this.time.now;
+    if (this.swordOwner !== itId) { this.swordOwner = itId; this.swordPopT = t; }
+
+    const f = Number(s.frame.name) % FRAMES_PER_SKIN;   // 0 idle, 1-4 run, 5 jump
+    const dir = s.flipX ? -1 : 1;
+    const running = f >= 1 && f <= 4;
+    const sway = Math.sin(t / 380) * 0.05 + (running ? Math.sin(t / 80) * 0.09 : 0) + (f === 5 ? -0.18 : 0);
+    const bob = Math.sin(t / 300) * 0.8 - (running ? Math.abs(Math.sin(t / 80)) * 1.5 : 0);
+
+    // spot on the back, turned with the character (so it follows slopes too)
+    const lx = -dir * 18, ly = -4 + bob;
+    const cos = Math.cos(s.rotation), sin = Math.sin(s.rotation);
+    const ang = s.rotation + dir * 0.45 + sway;   // blade sticks out behind the back
+    const age = t - this.swordPopT;
+    this.sword.setPosition(s.x + lx * cos - ly * sin, s.y + lx * sin + ly * cos)
+      .setRotation(ang).setScale(0.8 * (1 + 0.5 * Math.exp(-age / 120))).setVisible(true);
+
+    // tiny sparkle on the handle every couple of seconds
+    const ph = (t % 2600) / 2600;
+    const a = ph < 0.15 ? Math.sin((ph / 0.15) * Math.PI) : 0;
+    this.glint.setVisible(a > 0).setAlpha(a).setScale(0.3 + 0.5 * a)
+      .setPosition(this.sword.x + Math.sin(ang) * 15, this.sword.y - Math.cos(ang) * 15);
+  }
+  placeEyes() {
+    const s = currentScreen === 'game' && itId ? this.visualFor(itId) : null;
+    if (!s || !s.frame) { this.eyes.forEach((e) => e.setVisible(false)); return; }
+    const spots = EYE_SPOTS[Number(s.frame.name) % FRAMES_PER_SKIN] || EYE_SPOTS[0];
+    const dir = s.flipX ? -1 : 1;
+    const cos = Math.cos(s.rotation), sin = Math.sin(s.rotation);
+    this.eyes.forEach((eye, k) => {
+      const lx = dir * spots[k][0] * CHAR_SCALE;
+      const ly = spots[k][1] * CHAR_SCALE;
+      eye.setVisible(true).setPosition(s.x + lx * cos - ly * sin, s.y + lx * sin + ly * cos);
+    });
+  }
+
   update(time, delta) {
     if (currentScreen !== 'game') return;
 
@@ -1382,7 +1816,9 @@ class MainScene extends Phaser.Scene {
     if (!me) return;
 
     // ----- Movement -----
-    if (keyLeft()) { me.body.setVelocityX(-RUN_SPEED); me.setFlipX(true); }
+    const frozen = performance.now() < countEnd;   // 3-2-1: nobody can move yet
+    if (frozen) me.body.setVelocityX(0);
+    else if (keyLeft()) { me.body.setVelocityX(-RUN_SPEED); me.setFlipX(true); }
     else if (keyRight()) { me.body.setVelocityX(RUN_SPEED); me.setFlipX(false); }
     else me.body.setVelocityX(0);
 
@@ -1504,7 +1940,7 @@ class MainScene extends Phaser.Scene {
         this.spawnPuff(to.x, to.y - 20, 0, -30, 0.5);
       }
     }
-    if (keyJump() && onGround) {
+    if (!frozen && keyJump() && onGround) {
       me.body.setVelocityY(-580);
       Sfx.jump();
       this.spawnPuff(me.x - 8, feetY, -35, -10, 0.35);
@@ -1528,7 +1964,8 @@ class MainScene extends Phaser.Scene {
     this.pTop = this.pBottom - BODY_H;
     this.pX = me.x;
 
-    if (!this.last || this.last.x !== me.x || this.last.y !== me.y) {
+    if ((!this.last || this.last.x !== me.x || this.last.y !== me.y) && time - (this.sentAt || 0) >= SEND_MS) {
+      this.sentAt = time;
       socket.emit('move', { x: me.x, y: me.y });
       this.last = { x: me.x, y: me.y };
     }
@@ -1542,10 +1979,20 @@ class MainScene extends Phaser.Scene {
 
     for (const id in others) {
       const s = others[id];
-      // Glide toward the last position the server sent (hides network jitter)
-      const glide = Math.min(1, delta * 0.02);
-      s.x += (s.tx - s.x) * glide;
-      s.y += (s.ty - s.y) * glide;
+      // Show them a little in the past, between the two positions we know around that moment
+      const rt = performance.now() - INTERP_MS;
+      const b = s.buf;
+      while (b.length > 2 && b[1].t <= rt) b.shift();
+      if (b.length >= 2 && rt >= b[0].t) {
+        const k = Math.min(1, (rt - b[0].t) / Math.max(1, b[1].t - b[0].t));
+        s.x = b[0].x + (b[1].x - b[0].x) * k;
+        s.y = b[0].y + (b[1].y - b[0].y) * k;
+      } else {
+        // not enough history yet: glide to the newest spot
+        const glide = Math.min(1, delta * 0.02);
+        s.x += (s.tx - s.x) * glide;
+        s.y += (s.ty - s.y) * glide;
+      }
 
       const moving = time - s.movedAt < 150;
       let of = 0;
@@ -1592,23 +2039,28 @@ class MainScene extends Phaser.Scene {
     // ----- Who is "it" -----
     for (const s of [me, ...Object.values(others)]) s.setAlpha(1);
 
-    const itSprite = itId ? this.spriteFor(itId) : null;
-    if (itSprite) {
 
-      // Sword on the back: opposite to the direction the character faces
-      const dir = itSprite.flipX ? -1 : 1;
-      const sway = Math.sin(time / 200) * 0.04;
-      this.sword
-        .setVisible(true)
-        .setPosition(itSprite.x - 7 * dir, itSprite.y - 1)
-        .setRotation(-0.7 * dir + sway + itSprite.rotation)
-        .setFlipX(dir === -1)
-        .setAlpha(1);
-    } else {
-      this.sword.setVisible(false);
-    }
 
     // ----- HUD -----
+        // Countdown: arrow over my head and a big number in the middle
+    const cdMs = countEnd - performance.now();
+    this.youArrow.setVisible(cdMs > 0).setPosition(me.x, me.y - 44 + Math.sin(time / 120) * 4);
+    let cn = -1;
+    if (cdMs > 0) cn = Math.ceil(cdMs / 1000);
+    else if (countEnd > 0 && -cdMs < 700) cn = 0;
+    if (cn >= 0 && gameState.phase === 'playing') {
+      if (hud.count._n !== cn) {
+        hud.count._n = cn;
+        hud.count.textContent = cn === 0 ? 'GO!' : String(cn);
+        hud.count.style.textShadow = countShadow(cn);
+        hud.count.style.animation = 'tagPop' + (cn % 2 ? 'A' : 'B') + ' 0.9s ease-out';
+        if (cn > 0) Sfx.tick(); else Sfx.roundStart();
+      }
+      setShown(hud.count, true);
+    } else {
+      hud.count._n = -1;
+      setShown(hud.count, false);
+    }
     const phase = gameState.phase;
 
     if (phase === 'playing') {
@@ -1664,6 +2116,7 @@ socket.on('lobbyError', (msg) => {
 });
 
 socket.on('roundStart', (data) => {
+  countEnd = performance.now() + (data.countdown || 0);
   results = null;
   gameState = { phase: 'playing', timeLeft: 0 };
   closeSettings();
@@ -1699,6 +2152,11 @@ socket.on('backToLobby', (info) => {
 
 socket.on('playerMoved', (p) => { if (gameScene) gameScene.onPlayerMoved(p); });
 socket.on('playerLeft', (id) => { if (gameScene) gameScene.onPlayerLeft(id); });
+socket.on('emote', (d) => {
+  if (!gameScene || currentScreen !== 'game' || !d) return;
+  gameScene.showEmote(d.id, d.e);
+  Sfx.emote();
+});
 
 socket.on('itChanged', (data) => {
   if (!gameScene) return;
@@ -1732,4 +2190,72 @@ socket.on('disconnect', () => {
   closeSettings();
   showScreen('title');
   $('titleMsg').textContent = 'Lost connection to the server. Please try again.';
+});
+
+// =====================================================================
+//  Emote wheel (button on touch screens, key E on a computer) and number keys
+// =====================================================================
+let lastEmoteSent = 0;
+const wheelBtns = [];
+
+function sendEmote(n) {
+  if (currentScreen !== 'game' || gameState.phase === 'lobby') return false;
+  const now = performance.now();
+  if (now - lastEmoteSent < EMOTE_GAP) return false;
+  lastEmoteSent = now;
+  socket.emit('emote', n);
+  return true;
+}
+
+function buildEmoteWheel(scene) {
+  if (wheelBtns.length) return;
+  const wheel = $('emoteWheel');
+  for (let i = 0; i < EMOTE_COUNT; i++) {
+    const b = document.createElement('button');
+    b.className = 'ebtn';
+    const c = document.createElement('canvas');
+    c.width = 72; c.height = 78;
+    c.getContext('2d').drawImage(scene.textures.get('emote' + i).getSourceImage(), 0, 0);
+    b.appendChild(c);
+    b.addEventListener('click', () => { if (sendEmote(i)) closeEmoteWheel(); });
+    wheel.appendChild(b);
+    wheelBtns.push(b);
+  }
+}
+
+function layoutEmoteWheel() {
+  const w = window.innerWidth, h = window.innerHeight, m = Math.min(w, h);
+  const R = Math.min(m * 0.34, 170), size = Math.min(R * 0.5, 76);
+  wheelBtns.forEach((b, i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / EMOTE_COUNT;
+    b.style.width = size + 'px'; b.style.height = size + 'px';
+    b.style.left = (w / 2 + Math.cos(a) * R - size / 2) + 'px';
+    b.style.top = (h / 2 + Math.sin(a) * R - size / 2) + 'px';
+  });
+  const cs = Math.min(size * 0.8, 56), x = $('eClose');
+  x.style.width = cs + 'px'; x.style.height = cs + 'px';
+  x.style.left = (w / 2 - cs / 2) + 'px'; x.style.top = (h / 2 - cs / 2) + 'px';
+}
+
+function emoteWheelOpen() { return $('emoteWheel').classList.contains('show'); }
+function openEmoteWheel() {
+  if (currentScreen !== 'game') return;
+  layoutEmoteWheel();
+  $('emoteWheel').classList.add('show');
+}
+function closeEmoteWheel() { $('emoteWheel').classList.remove('show'); }
+
+$('emoteBtn').addEventListener('click', () => { emoteWheelOpen() ? closeEmoteWheel() : openEmoteWheel(); });
+$('eClose').addEventListener('click', closeEmoteWheel);
+$('emoteWheel').addEventListener('click', (e) => { if (e.target === $('emoteWheel')) closeEmoteWheel(); });
+window.addEventListener('resize', () => { if (emoteWheelOpen()) layoutEmoteWheel(); });
+
+window.addEventListener('keydown', (e) => {
+  if (currentScreen !== 'game' || $('settingsModal').classList.contains('show')) return;
+  const tag = e.target && e.target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (e.key === 'e' || e.key === 'E') { if (!e.repeat) { emoteWheelOpen() ? closeEmoteWheel() : openEmoteWheel(); } return; }
+  if (e.key === 'Escape' && emoteWheelOpen()) { closeEmoteWheel(); return; }
+  const n = '1234567890'.indexOf(e.key);
+  if (n >= 0 && !e.repeat) sendEmote(n);   // keys 1 to 9 and 0 are emotes 0 to 9
 });
