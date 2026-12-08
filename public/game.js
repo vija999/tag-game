@@ -1812,7 +1812,7 @@ class MainScene extends Phaser.Scene {
     }
 
     this.updatePuffs(delta);
-    if (time - (this.fpsT || 0) > 500) { this.fpsT = time; document.title = 'Ninja Tag ' + Math.round(this.game.loop.actualFps) + ' fps'; }
+      if (time - (this.fpsT || 0) > 500) { this.fpsT = time; document.title = Math.round(this.game.loop.actualFps) + ' fps ' + socket.io.engine.transport.name; }  if (time - (this.fpsT || 0) > 500) { this.fpsT = time; document.title = 'Ninja Tag ' + Math.round(this.game.loop.actualFps) + ' fps'; }
 
     if (!me) return;
 
