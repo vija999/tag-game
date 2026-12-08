@@ -2128,6 +2128,7 @@ socket.on('roundStart', (data) => {
       type: Phaser.AUTO,
       parent: 'game',
       backgroundColor: '#0b1030',
+      render: { antialias: false, powerPreference: 'high-performance' },
       scale: {
         mode: Phaser.Scale.RESIZE,
         width: window.innerWidth,
