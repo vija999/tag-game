@@ -31,7 +31,7 @@ const VIEW_TOP = -240;              // when fully zoomed out, we see this much s
 const VIEW_BOTTOM = GAME_H + 20;
 const VIEW_H = VIEW_BOTTOM - VIEW_TOP;
 const RUN_SPEED = 250;
-const INTERP_MS = 80;       // other players are shown this many ms in the past (smoother)
+const INTERP_MS = 100;       // other players are shown this many ms in the past (smoother)
 const SEND_MS = 33;          // send my position at most this often (about 30 times a second)
 const LEAD_MS = 70;          // how far ahead (in ms of running) other players are drawn
 const EMOTE_COUNT = 11;      // emotes 0 to 10 (pictures are drawn in makeEmoteTextures)
@@ -2004,7 +2004,11 @@ class MainScene extends Phaser.Scene {
         s.x += (s.tx - s.x) * glide;
         s.y += (s.ty - s.y) * glide;
       }
-
+      // Smooth out bursts: slide to the new spot instead of jumping (portals still snap)
+      if (s.rx === undefined || Math.abs(s.x - s.rx) > 150 || Math.abs(s.y - s.ry) > 150) { s.rx = s.x; s.ry = s.y; }
+      const sm = Math.min(1, delta * 0.03);
+      s.rx += (s.x - s.rx) * sm; s.ry += (s.y - s.ry) * sm;
+      s.x = s.rx; s.y = s.ry;
       const moving = time - s.movedAt < 150;
       let of = 0;
       if (moving) {
