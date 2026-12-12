@@ -356,6 +356,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('leaveLobby', () => removePlayer(socket));
+  socket.on('pingCheck', (cb) => { if (typeof cb === 'function') cb(); });
 
   socket.on('move', (pos) => {
     const room = rooms[socket.roomCode];

@@ -1,4 +1,9 @@
 const socket = io();
+let pingMs = 0;
+setInterval(() => {
+  const t = performance.now();
+  socket.emit('pingCheck', () => { pingMs = Math.round(performance.now() - t); });
+}, 2000);
 const others = {};
 let me = null;
 let cursors;
@@ -26,7 +31,7 @@ const VIEW_TOP = -240;              // when fully zoomed out, we see this much s
 const VIEW_BOTTOM = GAME_H + 20;
 const VIEW_H = VIEW_BOTTOM - VIEW_TOP;
 const RUN_SPEED = 250;
-const INTERP_MS = 100;       // other players are shown this many ms in the past (smoother)
+const INTERP_MS = 80;       // other players are shown this many ms in the past (smoother)
 const SEND_MS = 33;          // send my position at most this often (about 30 times a second)
 const EMOTE_COUNT = 11;      // emotes 0 to 10 (pictures are drawn in makeEmoteTextures)
 const EMOTE_GAP = 800;       // ms between two emotes from me
@@ -1812,7 +1817,7 @@ class MainScene extends Phaser.Scene {
     }
 
     this.updatePuffs(delta);
-    if (time - (this.fpsT || 0) > 500) { this.fpsT = time; document.title = Math.round(this.game.loop.actualFps) + ' fps ' + (this.game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas'); }
+    if (time - (this.fpsT || 0) > 500) { this.fpsT = time; document.title = Math.round(this.game.loop.actualFps) + ' fps ' + pingMs + ' ms ping ' + (this.game.renderer.type === Phaser.WEBGL ? 'webgl' : 'canvas'); }
 
     if (!me) return;
 
