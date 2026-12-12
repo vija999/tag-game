@@ -1,4 +1,4 @@
-const socket = io();
+const socket = io({ transports: ['websocket'] });
 let pingMs = 0;
 setInterval(() => {
   const t = performance.now();
@@ -33,6 +33,7 @@ const VIEW_H = VIEW_BOTTOM - VIEW_TOP;
 const RUN_SPEED = 250;
 const INTERP_MS = 80;       // other players are shown this many ms in the past (smoother)
 const SEND_MS = 33;          // send my position at most this often (about 30 times a second)
+const LEAD_MS = 70;          // how far ahead (in ms of running) other players are drawn
 const EMOTE_COUNT = 11;      // emotes 0 to 10 (pictures are drawn in makeEmoteTextures)
 const EMOTE_GAP = 800;       // ms between two emotes from me
 
@@ -1595,6 +1596,9 @@ class MainScene extends Phaser.Scene {
     if (Math.abs(p.x - s.tx) > 150 || Math.abs(p.y - s.ty) > 150) { s.setPosition(p.x, p.y); s.buf = []; }
     s.buf.push({ t: performance.now(), x: p.x, y: p.y });
     if (s.buf.length > 30) s.buf.shift();
+    const dtm = performance.now() - (s.lastMsgT || 0);
+    s.vx = (dtm > 5 && dtm < 120 && Math.abs(p.x - s.tx) < 150) ? Math.max(-300, Math.min(300, (p.x - s.tx) / dtm * 1000)) : 0;
+    s.lastMsgT = performance.now();
     s.tx = p.x;
     s.ty = p.y;
   }
@@ -1993,6 +1997,7 @@ class MainScene extends Phaser.Scene {
         const k = Math.min(1, (rt - b[0].t) / Math.max(1, b[1].t - b[0].t));
         s.x = b[0].x + (b[1].x - b[0].x) * k;
         s.y = b[0].y + (b[1].y - b[0].y) * k;
+        if (s.vx && time - s.movedAt < 150) s.x += s.vx * LEAD_MS / 1000;
       } else {
         // not enough history yet: glide to the newest spot
         const glide = Math.min(1, delta * 0.02);
